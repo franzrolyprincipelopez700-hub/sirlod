@@ -77,7 +77,6 @@ app.add_middleware(
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-    client_ip = request.client.host if request.client else "unknown"
     if not await limiter.hit(f"global:{_global_rate_limit_key(request)}", 600, 15 * 60):
         return JSONResponse(
             status_code=429,
@@ -87,22 +86,7 @@ async def security_headers(request: Request, call_next: Callable[[Request], Awai
             },
             headers={"Retry-After": "900"},
         )
-    login_path = request.url.path in {
-        "/api/auth/login/usuario",
-        "/api/auth/login/trabajador",
-    }
-    login_key = f"login:{client_ip}"
-    if login_path and not await limiter.hit(login_key, 3, 15 * 60):
-        return JSONResponse(
-            status_code=429,
-            content={
-                "message": "Has superado el límite de 3 intentos fallidos. Intenta en 15 minutos.",
-                "code": "LOGIN_RATE_LIMITED",
-            },
-        )
     response = await call_next(request)
-    if login_path and response.status_code < 400:
-        await limiter.clear(login_key)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"

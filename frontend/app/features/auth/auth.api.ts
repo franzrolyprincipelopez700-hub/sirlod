@@ -45,66 +45,38 @@ export interface LoginResult {
   setCookies: string[];
 }
 
-export async function loginUser(
-  codigo: string,
+export async function login(
+  request: Request,
+  identifier: string,
   password: string,
 ): Promise<LoginResult> {
-  try {
-    const res = await fetchWithTimeout(`${SERVER_API_BASE_URL}/auth/login/usuario`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ codigo, password }),
-    });
+  const isEmail = identifier.includes("@");
+  const deviceCookie = request.headers.get("Cookie")?.split(";").map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith("sirlod_login_device="));
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (deviceCookie) headers.set("Cookie", deviceCookie);
 
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data, setCookies: getSetCookies(res) };
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Error desconocido";
-
-    const errorMsg = message.includes("AbortError")
-      ? "FastAPI tardó demasiado en responder. Vuelve a intentar el inicio de sesión."
-      : "No se pudo conectar con FastAPI. Verifica que el servicio esté activo.";
-
-    return {
-      ok: false,
-      status: 503,
-      data: { message: errorMsg },
-      setCookies: [],
-    };
-  }
-}
-
-export async function loginAdmin(
-  email: string,
-  password: string,
-): Promise<LoginResult> {
   try {
     const res = await fetchWithTimeout(
-      `${SERVER_API_BASE_URL}/auth/login/trabajador`,
+      `${SERVER_API_BASE_URL}/auth/login/${isEmail ? "trabajador" : "usuario"}`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
+        headers,
+        body: JSON.stringify(isEmail ? { email: identifier, password } : { codigo: identifier, password }),
       },
     );
-
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data, setCookies: getSetCookies(res) };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Error desconocido";
-
-    const errorMsg = message.includes("AbortError")
-      ? "FastAPI tardó demasiado en responder. Vuelve a intentar el inicio de sesión."
-      : "No se pudo conectar con FastAPI. Verifica que el servicio esté activo.";
-
+    const timedOut = error instanceof Error && error.name === "AbortError";
     return {
       ok: false,
       status: 503,
-      data: { message: errorMsg },
+      data: {
+        message: timedOut
+          ? "FastAPI tardó demasiado en responder. Vuelve a intentar el inicio de sesión."
+          : "No se pudo conectar con FastAPI. Verifica que el servicio esté activo.",
+      },
       setCookies: [],
     };
   }

@@ -1,7 +1,7 @@
 import type { Route } from "./+types/login";
 import { redirect } from "react-router";
 import { commitSession } from "~/services/auth.server";
-import { loginUser, loginAdmin } from "./auth.api";
+import { login } from "./auth.api";
 import { ROLES } from "~/shared/types/roles";
 import type { User } from "~/lib/types";
 
@@ -26,19 +26,19 @@ function getLoginErrorMessage(data: { message?: string; code?: string } | undefi
 
 export async function action({ request }: Route.ActionArgs) {
   const formData = await request.formData();
-  const identifier = formData.get("identifier") as string;
-  const password = formData.get("password") as string;
+  const identifier = formData.get("identifier");
+  const password = formData.get("password");
+  if (typeof identifier !== "string" || typeof password !== "string" || !identifier.trim() || !password) {
+    return redirect("/login?error=" + encodeURIComponent("Completa el código o correo y la contraseña."));
+  }
 
-  // Detectar si es email (admin) o código (usuario)
-  const isEmail = identifier.includes("@");
-
-  const result = isEmail
-    ? await loginAdmin(identifier, password)
-    : await loginUser(identifier, password);
+  const result = await login(request, identifier.trim(), password);
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  for (const cookie of result.setCookies) headers.append("Set-Cookie", cookie);
 
   if (!result.ok) {
     const msg = getLoginErrorMessage(result.data, result.status);
-    return redirect(`/login?error=${encodeURIComponent(msg)}`);
+    return redirect(`/login?error=${encodeURIComponent(msg)}`, { headers });
   }
 
   const { user } = result.data;
@@ -52,11 +52,7 @@ export async function action({ request }: Route.ActionArgs) {
   // Los tokens JWT llegaron como Set-Cookie httpOnly del backend y se
   // propagan directamente al navegador.
   const sessionCookie = await commitSession({ user: user as User });
-  const headers = new Headers();
   headers.append("Set-Cookie", sessionCookie);
-  for (const c of result.setCookies) {
-    headers.append("Set-Cookie", c);
-  }
 
   // Roles del backend: tipo="trabajador" + rol="Administrador" | "Seguridad"
   if (user.tipo === ROLES.ADMIN.tipo && user.rol === ROLES.ADMIN.rol) {

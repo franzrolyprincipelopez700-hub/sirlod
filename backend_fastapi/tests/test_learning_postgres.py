@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.clock import LIMA, campus_now, utc_now
 from app.core.database import get_db
-from app.core.security import create_tokens
+from app.core.security import create_tokens, hash_password
 from app.main import app
+from app.modules.auth import login_throttle
 from app.modules.learning import datasets, discipline, registry
 from app.modules.learning.models import Attendance, Incident, Measure, ModelVersion, Prediction
 from app.modules.permisos import service as booking
@@ -83,6 +84,50 @@ async def ok(client, method, path, data=None, headers=ADMIN):
     result = await client.request(method, PREFIX + path, headers=headers, json=data)
     assert result.is_success, (result.status_code, result.text)
     return result.json()
+
+
+async def test_login_locks_only_the_browser_for_three_minutes(pg, monkeypatch):
+    factory, browser = pg
+    now = utc_now()
+    monkeypatch.setattr(login_throttle, "utc_now", lambda: now)
+    password = "fixture-login-password"
+    hashed = await hash_password(password)
+    async with factory.begin() as db:
+        await db.execute(text("UPDATE users SET password = :hash WHERE id_u = 1"), {"hash": hashed})
+        await db.execute(
+            text("UPDATE trabajadores SET email = 'admin@example.com', password = :hash WHERE id_t = 1"),
+            {"hash": hashed},
+        )
+    member_url = "/api/auth/login/usuario"
+    admin_url = "/api/auth/login/trabajador"
+    correct = {"codigo": "10000001", "password": password}
+    wrong = {"codigo": "10000001", "password": "invalid-fixture-password"}
+
+    assert (await browser.post(member_url, json=wrong)).status_code == 401
+    assert browser.cookies.get(login_throttle.COOKIE)
+    failures = await asyncio.gather(
+        *(browser.post(member_url, json=wrong) for _ in range(2)),
+        *(browser.post(admin_url, json={"email": "admin@example.com", "password": wrong["password"]})
+          for _ in range(2)),
+    )
+    assert sorted(response.status_code for response in failures) == [401, 401, 401, 429]
+    locked = next(response for response in failures if response.status_code == 429)
+    assert locked.headers["Retry-After"] == "180"
+    assert locked.json()["code"] == "LOGIN_RATE_LIMITED"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as other_browser:
+        assert (await other_browser.post(member_url, json=correct)).status_code == 200
+        for _ in range(4):
+            assert (await other_browser.post(member_url, json=wrong)).status_code == 401
+        assert (await other_browser.post(member_url, json=correct)).status_code == 200
+        assert (await other_browser.post(member_url, json=wrong)).status_code == 401
+
+    now += timedelta(seconds=179)
+    still_locked = await browser.post(member_url, json=correct)
+    assert still_locked.status_code == 429
+    assert still_locked.headers["Retry-After"] == "1"
+    now += timedelta(seconds=1)
+    assert (await browser.post(member_url, json=correct)).status_code == 200
 
 
 async def permit(factory, day, begins, ends, status="Aceptado", user=1):

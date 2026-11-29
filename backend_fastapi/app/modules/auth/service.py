@@ -104,7 +104,6 @@ async def login_usuario(
         user_agent=user_agent,
         ip_address=ip_address,
     )
-    await db.commit()
     return LoginResult(
         access_token=access,
         refresh_token=refresh,
@@ -146,7 +145,6 @@ async def login_trabajador(
         user_agent=user_agent,
         ip_address=ip_address,
     )
-    await db.commit()
     return LoginResult(
         access_token=access,
         refresh_token=refresh,
