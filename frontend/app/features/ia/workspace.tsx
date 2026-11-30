@@ -69,6 +69,7 @@ const metrics = [
   { key: "roc_auc", title: "ROC-AUC", detail: "Capacidad para diferenciar ambos resultados", ratio: false },
   { key: "roc_auc_demo", title: "ROC-AUC en evaluación", detail: "Separación de casos sintéticos", ratio: false },
   { key: "f1", title: "F1", detail: "Equilibrio entre precisión y sensibilidad", ratio: false },
+  { key: "precision_promedio", title: "Precisión promedio", detail: "Ordena turnos ocupados por probabilidad", ratio: false },
   { key: "precision", title: "Precisión", detail: "Aciertos entre las predicciones positivas", ratio: true },
   { key: "recall", title: "Sensibilidad", detail: "Casos positivos detectados", ratio: true },
   { key: "tasa_alertas", title: "Tasa de alertas", detail: "Muestras por encima del umbral", ratio: true },
@@ -81,6 +82,7 @@ function readable(value: unknown): string {
 
 function Partitions({ version }: { version: Version }) {
   const rows = version.evaluacion.particiones;
+  const training = version.evaluacion.entrenamiento_elegido;
   if (!Array.isArray(rows) || !rows.length) return null;
   const names = rows.length === 4
     ? ["Entrenamiento", "Calibración", "Validación", "Prueba"]
@@ -94,6 +96,10 @@ function Partitions({ version }: { version: Version }) {
         {part.inicio && part.fin && <dd className="text-xs">{localDate(part.inicio)} – {localDate(part.fin)}</dd>}
       </div>)}
     </dl>
+    {training && training.n !== rows[0]?.n && <p className="text-xs text-slate-600">
+      El candidato de calendario seleccionado se ajustó con {integer.format(training.n)} ejemplos.
+      {training.inicio && training.fin && ` Del ${localDate(training.inicio)} al ${localDate(training.fin)}.`}
+    </p>}
   </details>;
 }
 
@@ -109,6 +115,9 @@ function VersionDetails({ version, allowActivation }: { version: Version; allowA
       <span className="text-xs text-slate-600" title={version.version}>Versión {version.version.slice(0, 8)}</span>
     </div>
     {version.evaluacion.motivo && <p className="text-sm text-slate-700">{version.evaluacion.motivo}</p>}
+    {version.evaluacion.variables_historicas === true && <p className="text-sm text-slate-700">
+      El modelo seleccionado combina el calendario con la ocupación observada en días anteriores.
+    </p>}
     {values && <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {metrics.map(({ key, title, detail, ratio }) => {
         const value = values[key];

@@ -1,15 +1,17 @@
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from statistics import pstdev, quantiles
 from typing import Any
 
+from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV, calibration_curve
 from sklearn.ensemble import HistGradientBoostingClassifier, IsolationForest, RandomForestClassifier
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.frozen import FrozenEstimator
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
+    average_precision_score,
     brier_score_loss,
     confusion_matrix,
     f1_score,
@@ -24,7 +26,7 @@ from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
 from app.core.clock import LIMA
-from app.modules.learning.features import SEED, Sample
+from app.modules.learning.features import SEED, Sample, calendar
 from app.modules.learning.schemas import Module
 
 
@@ -67,6 +69,7 @@ def classification_metrics(y: list[int], probability: Any, threshold: float) -> 
         "brier": float(brier_score_loss(y, probability)),
         "log_loss": float(log_loss(y, probability, labels=[0, 1])),
         "roc_auc": float(roc_auc_score(y, probability)),
+        "precision_promedio": float(average_precision_score(y, probability)),
         "f1": float(f1_score(y, predicted, zero_division=0)),
         "precision": float(precision_score(y, predicted, zero_division=0)),
         "recall": float(recall_score(y, predicted, zero_division=0)),
@@ -94,10 +97,10 @@ def coverage(rows: list[Sample]) -> dict[str, Any]:
 
 def supervised(module: Module, samples: list[Sample]) -> TrainingResult:
     noshow = module == "inasistencia"
-    parts = split(samples, (0.50, 0.68, 0.83) if noshow else (0.60, 0.80))
-    train, *middle, validation, test = parts
+    parts = split(samples, (0.50, 0.68, 0.83) if noshow else (0.55, 0.70, 0.80))
+    train, calibration, validation, test = parts
     metrics: dict[str, Any] = {"total": len(samples), "particiones": [coverage(p) for p in parts]}
-    minimum = (24, 8, 8, 8) if noshow else (30, 10, 10)
+    minimum = (24, 8, 8, 8) if noshow else (30, 10, 10, 10)
     if (
         len({s.moment.astimezone(LIMA).date() for s in samples}) < (35 if noshow else 42)
         or any(min(labels(p).count(0), labels(p).count(1)) < n for p, n in zip(parts, minimum, strict=True))
@@ -120,16 +123,43 @@ def supervised(module: Module, samples: list[Sample]) -> TrainingResult:
     }
     models: dict[str, Any] = {}
     validation_metrics: dict[str, Any] = {}
-    for name, algo in candidates.items():
-        pipe = make_pipeline(DictVectorizer(sparse=False), StandardScaler(), algo)
-        pipe.fit([r.features for r in train], labels(train))
+    calibration_x = [r.features for r in calibration]
+    validation_x = [r.features for r in validation]
+    train_x = [r.features for r in train]
+    historic_candidates: set[str] = set()
+    has_history = not noshow and "frecuencia_losa_franja" in train_x[0]
+    calendar_rows = [
+        replace(row, features=calendar(
+            row.moment.astimezone(LIMA).date(), int(row.features["hora"]),
+            int(row.features["losa"]), int(row.features["disciplina"]),
+        ))
+        for row in samples
+    ] if has_history else []
+    calendar_train = split(calendar_rows, (0.60, 0.80))[0] if has_history else []
+    calendar_x = [row.features for row in calendar_train]
+    for name, algorithm in candidates.items():
+        pipe = make_pipeline(DictVectorizer(sparse=False), StandardScaler(), clone(algorithm))
+        pipe.fit(train_x, labels(train))
+        calibrated = CalibratedClassifierCV(FrozenEstimator(pipe), method="sigmoid").fit(
+            calibration_x, labels(calibration),
+        )
         if noshow:
-            calibration = middle[0]
-            pipe = CalibratedClassifierCV(FrozenEstimator(pipe), method="sigmoid").fit(
-                [r.features for r in calibration], labels(calibration)
-            )
+            models[name] = calibrated
+            continue
         models[name] = pipe
-        prob = pipe.predict_proba([r.features for r in validation])[:, 1]
+        models[f"{name} · sigmoide"] = calibrated
+        if len(calibration) >= 1000:
+            models[f"{name} · isotónica"] = CalibratedClassifierCV(
+                FrozenEstimator(pipe), method="isotonic",
+            ).fit(calibration_x, labels(calibration))
+        if has_history:
+            historic_candidates.update(key for key in models if key == name or key.startswith(f"{name} · "))
+            calendar_pipe = make_pipeline(DictVectorizer(sparse=False), StandardScaler(), clone(algorithm))
+            calendar_pipe.fit(calendar_x, labels(calendar_train))
+            models[f"{name} · calendario"] = calendar_pipe
+
+    for name, pipe in models.items():
+        prob = pipe.predict_proba(validation_x)[:, 1]
         threshold = 0.5
         if noshow:
             # Threshold for operational follow-up, chosen on validation only.
@@ -143,6 +173,7 @@ def supervised(module: Module, samples: list[Sample]) -> TrainingResult:
         }
 
     winner = min(validation_metrics, key=lambda name: validation_metrics[name]["brier"])
+    winner_train = calendar_train if winner.endswith(" · calendario") else train
     threshold = validation_metrics[winner]["umbral"]
     probability = models[winner].predict_proba([r.features for r in test])[:, 1]
     test_labels = labels(test)
@@ -155,7 +186,9 @@ def supervised(module: Module, samples: list[Sample]) -> TrainingResult:
         base_brier=baseline_brier,
         umbral_alto=threshold,
         umbral_medio=threshold / 2,
-        losas_entrenadas=sorted({int(r.features["losa"]) for r in train}),
+        losas_entrenadas=sorted({int(r.features["losa"]) for r in winner_train}),
+        entrenamiento_elegido=coverage(winner_train),
+        variables_historicas=winner in historic_candidates,
         errores_por_hora={
             str(hour): {
                 "n": len(indices),

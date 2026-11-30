@@ -1,4 +1,5 @@
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from random import Random
 
@@ -8,6 +9,7 @@ from sqlalchemy.sql.selectable import Subquery
 
 from app.core.clock import LIMA, campus_now
 from app.models import ConfiguracionGlobal, DetallePermiso, DiaBloqueado, Disciplina, Losa, Permiso
+from app.modules.learning.demand_history import DAY, DemandHistory
 from app.modules.learning.features import (
     LOOKBACK_DAYS,
     SEED,
@@ -23,23 +25,12 @@ from app.modules.learning.models import Attempt, Attendance
 from app.modules.learning.schemas import Module
 
 
-async def demand_samples(db: AsyncSession) -> list[Sample]:
-    today = campus_now().date()
+async def demand_history(
+    db: AsyncSession, today: date, courts: dict[int, int], slots: range,
+) -> DemandHistory:
     start = today - timedelta(days=LOOKBACK_DAYS)
-    config = await db.get(ConfiguracionGlobal, 1)
-    if config is None:
-        return []
-    courts = {
-        court: discipline
-        for court, discipline in (
-            await db.execute(
-                select(Losa.id_l, Losa.id_d)
-                .join(Disciplina)
-                .where(Losa.estado == "Disponible", Disciplina.estado == "Activo")
-            )
-        ).all()
-    }
-    blocked = set((await db.scalars(select(DiaBloqueado.fecha).where(DiaBloqueado.fecha >= start))).all())
+    dates = select(DiaBloqueado.fecha).where(DiaBloqueado.fecha.between(start, today - DAY))
+    blocked = set((await db.scalars(dates)).all())
     rows = (
         await db.execute(
             select(
@@ -48,14 +39,13 @@ async def demand_samples(db: AsyncSession) -> list[Sample]:
             .join(Permiso)
             .where(
                 Permiso.estado == "Aceptado",
-                DetallePermiso.fecha.between(start, today - timedelta(days=1)),
+                DetallePermiso.fecha.between(start, today - DAY),
                 DetallePermiso.id_l.in_(courts),
             )
         )
     ).all()
     first_observed: dict[int, date] = {}
     occupied: set[tuple[int, date, int]] = set()
-    slots = hours(config.hora_min_apertura, config.hora_max_apertura)
     for court, day, begins, ends in rows:
         if day in blocked:
             continue
@@ -63,22 +53,24 @@ async def demand_samples(db: AsyncSession) -> list[Sample]:
         for hour in slots:
             if begins < time(hour + 1) and ends > time(hour):
                 occupied.add((court, day, hour))
-    samples: list[Sample] = []
-    for court, day in first_observed.items():
-        while day < today:
-            if day not in blocked:
-                for hour in slots:
-                    moment = datetime.combine(day, time(hour), LIMA)
-                    samples.append(
-                        Sample(
-                            moment,
-                            calendar(day, hour, court, courts[court]),
-                            int((court, day, hour) in occupied),
-                            moment + timedelta(hours=1),
-                        )
-                    )
-            day += timedelta(days=1)
-    return samples
+    return DemandHistory(today, courts, slots, blocked, first_observed, occupied)
+
+
+async def demand_samples(db: AsyncSession) -> list[Sample]:
+    today = campus_now().date()
+    config = await db.get(ConfiguracionGlobal, 1)
+    if config is None:
+        return []
+    courts = {court: discipline for court, discipline in (
+        await db.execute(
+            select(Losa.id_l, Losa.id_d)
+            .join(Disciplina)
+            .where(Losa.estado == "Disponible", Disciplina.estado == "Activo")
+        )
+    ).all()}
+    slots = hours(config.hora_min_apertura, config.hora_max_apertura)
+    history = await demand_history(db, today, courts, slots)
+    return history.samples()
 
 
 def confirmation(created: datetime | None, decided: datetime | None, kind: str) -> datetime | None:
@@ -255,10 +247,11 @@ def demo_samples(module: Module) -> list[Sample]:
                 result.append(Sample(week, features, int(anomalous), subject=owner))
                 history[owner].append(counts["solicitudes"])
         return result
+    demo_hours = (8, 9, 11, 13, 15, 17, 18)
     for i in range(168):
         day = first + timedelta(days=i)
         for court in range(1, 5):
-            for hour in (8, 9, 11, 13, 15, 17, 18):
+            for hour in demo_hours:
                 begins = datetime.combine(day, time(hour), LIMA)
                 if module == "demanda":
                     chance = 0.08 + 0.46 * (hour >= 15) + 0.19 * (day.weekday() >= 4) + 0.05 * court
@@ -287,4 +280,16 @@ def demo_samples(module: Module) -> list[Sample]:
                             subject=1 + rng.randrange(90),
                         )
                     )
+    if module == "demanda":
+        courts = {court: court % 3 + 1 for court in range(1, 5)}
+        demand = DemandHistory(
+            first + DAY * 168, courts, demo_hours, set(), dict.fromkeys(courts, first),
+            {(int(row.features["losa"]), row.moment.date(), row.moment.hour) for row in result if row.label},
+        )
+        return [
+            replace(
+                row, features=demand.features(row.moment.date(), row.moment.hour, int(row.features["losa"])),
+            )
+            for row in result
+        ]
     return result

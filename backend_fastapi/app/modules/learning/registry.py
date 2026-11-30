@@ -24,6 +24,7 @@ from app.modules.learning.training import fit
 
 logger = logging.getLogger(__name__)
 MODULES: tuple[Module, ...] = ("demanda", "anomalias", "inasistencia")
+DEMAND_FEATURE_SCHEMA = "3"
 TRUSTED_TYPES = (
     "sklearn.calibration._CalibratedClassifier",
     "sklearn.calibration._SigmoidCalibration",
@@ -41,9 +42,9 @@ TRUSTED_TYPES = (
 )
 
 
-def environment() -> dict[str, str]:
+def environment(feature_schema: str = FEATURE_SCHEMA) -> dict[str, str]:
     return {
-        "schema_features": FEATURE_SCHEMA,
+        "schema_features": feature_schema,
         "semilla": str(SEED),
         "python": ".".join(platform.python_version_tuple()[:2]),
         **{package: version(package) for package in ("scikit-learn", "skops", "numpy", "scipy")},
@@ -78,8 +79,12 @@ def load_artifact(digest: str, artifact: bytes) -> Any:
 
 
 async def model_artifact(db: AsyncSession, model: ModelVersion) -> Any:
+    schema = model.entorno.get("schema_features")
+    supported = (FEATURE_SCHEMA, DEMAND_FEATURE_SCHEMA) if model.modulo == "demanda" else (FEATURE_SCHEMA,)
     if (
-        model.entorno != environment()
+        schema is None
+        or schema not in supported
+        or model.entorno != environment(schema)
         or model.sha256 is None
         or model.firma is None
         or not hmac.compare_digest(model.firma, sign(model))
@@ -133,7 +138,7 @@ async def train(db: AsyncSession, module: Module, mode: str) -> ModelVersion:
         modo=mode,
         estado=result.status,
         algoritmo=result.algorithm,
-        entorno=environment(),
+        entorno=environment(DEMAND_FEATURE_SCHEMA if module == "demanda" else FEATURE_SCHEMA),
         evaluacion=result.metrics,
         artefacto=artifact,
         sha256=digest,

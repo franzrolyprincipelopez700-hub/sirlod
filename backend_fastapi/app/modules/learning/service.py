@@ -1,4 +1,3 @@
-from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from math import expm1
 from typing import Any
@@ -13,7 +12,7 @@ from app.models import ConfiguracionGlobal, DetallePermiso, DiaBloqueado, Discip
 from app.modules.learning.datasets import (
     anomaly_samples,
     confirmation,
-    demand_samples,
+    demand_history,
     demo_samples,
     latest_attendance,
 )
@@ -76,10 +75,11 @@ async def forecast(
     if discipline is not None:
         courts_query = courts_query.where(Losa.id_d == discipline)
     courts = {court.id_l: court for court in (await db.scalars(courts_query)).all()}
+    opening_hours = hours(config.hora_min_apertura, config.hora_max_apertura)
     slots = [
         DetallePermisoIn(id_l=court, fecha=day, hora_inicio=time(hour), hora_fin=time(hour + 1), duracion=1)
         for court in courts
-        for hour in hours(config.hora_min_apertura, config.hora_max_apertura)
+        for hour in opening_hours
         if datetime.combine(day, time(hour), LIMA) >= now
     ]
     if not slots:
@@ -104,26 +104,31 @@ async def forecast(
         }
 
     model, estimator = await active_model(db, "demanda")
-    occupied_counts: dict[tuple[int, str, int], list[int]] = defaultdict(list)
-    if model is None or any(s.id_l not in model.evaluacion["losas_entrenadas"] for s, _ in candidates):
-        for item in await demand_samples(db):
-            cohort = int(item.features["losa"]), str(item.features["dia_semana"]), int(item.features["hora"])
-            occupied_counts[cohort].append(int(item.label == 1))
-    modeled = [slot for slot, _ in candidates if model and slot.id_l in model.evaluacion["losas_entrenadas"]]
+    trained = set(model.evaluacion.get("losas_entrenadas", [])) if model else set()
+    use_history = bool(model and model.evaluacion.get("variables_historicas"))
+    needed_courts = {
+        slot.id_l: courts[slot.id_l].id_d for slot, _ in candidates
+        if use_history or slot.id_l not in trained
+    }
+    history = await demand_history(db, now.date(), needed_courts, opening_hours) if needed_courts else None
+    modeled = [slot for slot, _ in candidates if slot.id_l in trained]
     probabilities = await scores(
         estimator,
         "demanda",
-        [calendar(day, slot.hora_inicio.hour, slot.id_l, courts[slot.id_l].id_d) for slot in modeled],
+        [
+            history.features(day, slot.hora_inicio.hour, slot.id_l) if use_history and history is not None
+            else calendar(day, slot.hora_inicio.hour, slot.id_l, courts[slot.id_l].id_d)
+            for slot in modeled
+        ],
     )
     predictions = dict(zip(((slot.id_l, slot.hora_inicio) for slot in modeled), probabilities, strict=True))
     result = []
     for slot, free in candidates:
         key = slot.id_l, slot.hora_inicio
-        samples = occupied_counts[(slot.id_l, str(day.weekday()), slot.hora_inicio.hour)]
         rate = predictions.get(key)
         source = "modelo_real"
         if rate is None:
-            rate = sum(samples) / len(samples) if len(samples) >= 4 else None
+            rate = history.frequency(slot.id_l, day, slot.hora_inicio.hour) if history else None
             source = "frecuencia_historica" if rate is not None else "disponibilidad"
         result.append(
             {

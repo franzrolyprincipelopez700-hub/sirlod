@@ -12,31 +12,34 @@ export function workspaceView(query: URLSearchParams): WorkspaceView {
   return view === "evaluacion" || view === "practica" ? "practica" : "operacion";
 }
 
-export async function loadWorkspace(request: Request, module: Module) {
-  const { modelos } = await api.get("/aprendizaje/modelos", request) as { modelos: ModelGroup[] };
-  const model = modelos.find((item) => item.modulo === module);
-  if (!model) throw new Error("El módulo solicitado no está disponible");
+async function loadEvaluation(request: Request, module: Module) {
+  try {
+    return { practice: await api.get(`/aprendizaje/demo/${module}`, request) as Demo, practiceError: null };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    const body = error.data as { message?: string; errors?: { msg?: string }[] } | undefined;
+    return {
+      practice: null,
+      practiceError: body?.message ?? body?.errors?.[0]?.msg ?? "La versión de evaluación requiere entrenamiento.",
+    };
+  }
+}
 
+export async function loadWorkspace(request: Request, module: Module) {
   const query = new URL(request.url).searchParams;
   const view = workspaceView(query);
   const date = query.get("fecha");
   const filters = date ? "?" + new URLSearchParams({ fecha: date }) : "";
-  const dashboard = view === "operacion"
-    ? await api.get("/aprendizaje/panel/" + module + filters, request) as DashboardSummary
-    : null;
-
-  let practice: Demo | null = null;
-  let practiceError: string | null = null;
-  if (view === "practica") {
-    try {
-      practice = await api.get(`/aprendizaje/demo/${module}`, request) as Demo;
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 409) throw error;
-      const body = error.data as { errors?: { msg?: string }[] } | undefined;
-      practiceError = body?.errors?.[0]?.msg ?? "La versión de evaluación requiere entrenamiento.";
-    }
-  }
-  return { model, view, practice, practiceError, dashboard };
+  const [{ modelos }, dashboard, evaluation] = await Promise.all([
+    api.get("/aprendizaje/modelos", request) as Promise<{ modelos: ModelGroup[] }>,
+    view === "operacion"
+      ? api.get("/aprendizaje/panel/" + module + filters, request) as Promise<DashboardSummary>
+      : null,
+    view === "practica" ? loadEvaluation(request, module) : { practice: null, practiceError: null },
+  ]);
+  const model = modelos.find((item) => item.modulo === module);
+  if (!model) throw new Error("El módulo solicitado no está disponible");
+  return { model, view, ...evaluation, dashboard };
 }
 
 export function reply<T>(request: Request, payload: T, status = 200) {

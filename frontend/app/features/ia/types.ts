@@ -117,6 +117,8 @@ export interface Version {
     total: number;
     motivo?: string;
     prueba?: Record<string, number | unknown>;
+    entrenamiento_elegido?: { n: number; inicio: string | null; fin: string | null };
+    variables_historicas?: boolean;
     [key: string]: unknown;
   };
 }

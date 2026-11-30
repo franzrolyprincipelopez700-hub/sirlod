@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
@@ -11,51 +12,76 @@ from app.core.security import hash_password, verify_password
 from app.integrations.unheval import get_usuario, list_usuarios
 from app.models import User
 
+_BATCH_SIZE = 250
+_HASH_CONCURRENCY = 4
+
+
+def _role(value: object) -> str:
+    role = str(value or "").strip().casefold()
+    return {
+        "docente": "Docente",
+        "personaladministrativo": "PersonalAdministrativo",
+        "personal administrativo": "PersonalAdministrativo",
+    }.get(role, "Alumno")
+
+
+def _role_stats() -> dict[str, Any]:
+    return {"procesados": 0, "creados": 0, "existentes": 0, "errores": 0, "detalles": []}
+
 
 async def load_users(db: AsyncSession) -> dict[str, Any]:
     records = await list_usuarios(db=db)
-    by_role: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    roles: dict[str, dict[str, Any]] = defaultdict(_role_stats)
+    candidates: dict[str, str] = {}
     for record in records:
-        by_role[str(record.get("rol") or "Alumno")].append(record)
-    report: dict[str, Any] = {
-        "totalProcesados": 0,
-        "totalCreados": 0,
-        "totalExistentes": 0,
-        "totalErrores": 0,
-        "roles": {},
-        "erroresDetalles": [],
-    }
-    for role, grouped in by_role.items():
-        if role not in {"Alumno", "Docente", "PersonalAdministrativo"}:
-            role = "Alumno"
-        role_report: dict[str, Any] = {
-            "procesados": len(grouped),
-            "creados": 0,
-            "existentes": 0,
-            "errores": 0,
-            "detalles": [],
-        }
-        for record in grouped:
-            codigo, dni = record.get("codigo"), record.get("dni")
-            report["totalProcesados"] += 1
-            if not codigo or not dni:
-                report["totalErrores"] += 1
-                role_report["errores"] += 1
-                role_report["detalles"].append({"codigo": codigo, "error": "Campos faltantes"})
-                continue
-            if await db.scalar(select(User.id_u).where(User.codigo == str(codigo))):
-                report["totalExistentes"] += 1
-                role_report["existentes"] += 1
-                continue
-            db.add(
-                User(codigo=str(codigo), password=await hash_password(str(codigo)), rol=role, estado="Activo")
+        role = _role(record.get("rol"))
+        stats = roles[role]
+        stats["procesados"] += 1
+        code = str(record.get("codigo") or "").strip()
+        if not code or not record.get("dni") or len(code) > 15:
+            stats["errores"] += 1
+            stats["detalles"].append({
+                "codigo": code or None, "error": "Campos faltantes o código inválido",
+            })
+        elif code in candidates:
+            stats["existentes"] += 1
+        else:
+            candidates[code] = role
+
+    hash_slots = asyncio.Semaphore(_HASH_CONCURRENCY)
+
+    async def initial_password(code: str) -> str:
+        async with hash_slots:
+            return await hash_password(code)
+
+    codes = sorted(candidates)
+    for offset in range(0, len(codes), _BATCH_SIZE):
+        batch = codes[offset : offset + _BATCH_SIZE]
+        existing = set((await db.scalars(select(User.codigo).where(User.codigo.in_(batch)))).all())
+        missing = [code for code in batch if code not in existing]
+        created: set[str] = set()
+        if missing:
+            hashes = await asyncio.gather(*(initial_password(code) for code in missing))
+            rows = [
+                {"codigo": code, "password": hashed, "rol": candidates[code], "estado": "Activo"}
+                for code, hashed in zip(missing, hashes, strict=True)
+            ]
+            inserted = await db.scalars(
+                insert(User).values(rows).on_conflict_do_nothing(index_elements=[User.codigo]).returning(User.codigo)
             )
-            report["totalCreados"] += 1
-            role_report["creados"] += 1
+            created = set(inserted.all())
+        for code in batch:
+            roles[candidates[code]]["creados" if code in created else "existentes"] += 1
         await db.commit()
-        report["roles"][role] = role_report
-        await asyncio.sleep(0)
-    return report
+
+    return {
+        "totalProcesados": len(records),
+        "totalCreados": sum(stats["creados"] for stats in roles.values()),
+        "totalExistentes": sum(stats["existentes"] for stats in roles.values()),
+        "totalErrores": sum(stats["errores"] for stats in roles.values()),
+        "roles": dict(roles),
+        "erroresDetalles": [error for stats in roles.values() for error in stats["detalles"]],
+    }
 
 
 async def set_status(db: AsyncSession, codigo: str, estado: str) -> dict[str, str]:

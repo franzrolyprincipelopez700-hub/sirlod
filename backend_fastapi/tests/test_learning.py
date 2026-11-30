@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 
 import pytest
@@ -12,6 +12,7 @@ from threadpoolctl import threadpool_limits
 
 from app.core.clock import LIMA
 from app.modules.learning.datasets import anomaly_features, demo_samples
+from app.modules.learning.demand_history import DemandHistory
 from app.modules.learning.features import Sample
 from app.modules.learning.registry import MODULES, load_artifact, scores
 from app.modules.learning.training import fit, split
@@ -22,7 +23,13 @@ async def test_demo_trains_evaluates_and_serializes(module):
     rows = demo_samples(module)
     result = fit(module, rows)
     assert result.status == "evaluado", result.metrics
-    assert len(result.metrics["validacion"]) == 2
+    if module == "demanda":
+        assert len(result.metrics["particiones"]) == 4
+        evaluated = result.metrics["validacion"]
+        assert {"Random Forest · sigmoide", "HistGradientBoosting · calendario"} <= evaluated.keys()
+        assert result.metrics["prueba"]["precision_promedio"] > 0
+    else:
+        assert len(result.metrics["validacion"]) == 2
     assert result.metrics["prueba"]
     artifact = io.dumps(result.estimator)
     estimator = load_artifact(sha256(artifact).hexdigest(), artifact)
@@ -70,3 +77,19 @@ def test_artifacts_can_also_persist_alternative_candidates():
             restored = load_artifact(sha256(artifact).hexdigest(), artifact)
             sample = samples[:3]
             assert getattr(restored, method)(sample) == pytest.approx(getattr(model, method)(sample))
+
+
+def test_demand_history_uses_complete_days_and_distinguishes_closed_dates():
+    day = date(2026, 11, 23)
+    week = timedelta(weeks=1)
+    occupied = {(1, day - week, 9), (1, day, 9), (1, day + week, 9)}
+    blocked = {day - week * 2}
+    history = DemandHistory(day, {1: 2}, range(9, 10), blocked, {1: day - week * 5}, occupied)
+    features = history.features(day, 9, 1)
+    assert features["ocupacion_semana_1"] == 1
+    assert features["ocupacion_semana_2"] == -1
+    assert features["ocupacion_semana_4"] == 0
+    assert features["frecuencia_losa_franja"] == pytest.approx(0.25)
+    assert history.frequency(1, day, 9) == pytest.approx(0.25)
+    assert history.features(day + week * 3, 9, 1)["frecuencia_losa_franja"] == pytest.approx(0.25)
+    assert all(row.moment.date() < day and row.moment.date() not in blocked for row in history.samples())

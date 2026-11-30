@@ -414,7 +414,8 @@ export default function HorarioPublic() {
         )}
       </div>
 
-      <Recommendations key={`${fecha}:${tipoPermiso}`} date={fecha} kind={tipoPermiso} select={toggleEstado} />
+      <Recommendations key={`${fecha}:${tipoPermiso}`} date={fecha} kind={tipoPermiso}
+        disciplines={disciplinas} select={toggleEstado} />
 
       {/* ─── Panel de Configuración de Filtros ──────────────────── */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">

@@ -18,6 +18,7 @@ from app.modules.auth import login_throttle
 from app.modules.learning import datasets, discipline, registry
 from app.modules.learning.models import Attendance, Incident, Measure, ModelVersion, Prediction
 from app.modules.permisos import service as booking
+from app.modules.usuarios import service as students
 
 PG = Path(__file__).resolve().parents[2] / "database" / "postgres"
 PREFIX = "/api/aprendizaje"
@@ -128,6 +129,31 @@ async def test_login_locks_only_the_browser_for_three_minutes(pg, monkeypatch):
     assert still_locked.headers["Retry-After"] == "1"
     now += timedelta(seconds=1)
     assert (await browser.post(member_url, json=correct)).status_code == 200
+
+
+async def test_roster_sync_batches_and_does_not_modify_existing_accounts(pg, monkeypatch):
+    factory, _ = pg
+    records = [
+        {"codigo": "10000001", "dni": "10000001", "rol": "Docente"},
+        {"codigo": "PA2026001", "dni": "10000011", "rol": "Personal Administrativo"},
+        {"codigo": "D2026001", "dni": "10000012", "rol": "Docente"},
+        {"codigo": "D2026001", "dni": "10000012", "rol": "Docente"},
+        {"codigo": "20260022", "rol": "Alumno"},
+    ]
+
+    async def roster(*, db):
+        return records
+
+    monkeypatch.setattr(students, "list_usuarios", roster)
+    async with factory() as db:
+        first = await students.load_users(db)
+        second = await students.load_users(db)
+        stored = dict((await db.execute(text("SELECT codigo,rol FROM users"))).all())
+    counters = ("totalProcesados", "totalCreados", "totalExistentes", "totalErrores")
+    assert tuple(first[key] for key in counters) == (5, 2, 2, 1)
+    assert second["totalCreados"] == 0 and second["totalExistentes"] == 4
+    assert stored["PA2026001"] == "PersonalAdministrativo"
+    assert stored["10000001"] == "Alumno"
 
 
 async def permit(factory, day, begins, ends, status="Aceptado", user=1):
