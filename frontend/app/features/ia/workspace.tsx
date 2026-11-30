@@ -18,8 +18,8 @@ const workspaces = {
     icon: FaShieldAlt,
   },
   inasistencia: {
-    title: "Asistencia y riesgo",
-    description: "Revisa los resultados registrados y prioriza el seguimiento de los próximos turnos.",
+    title: "Inasistencias registradas",
+    description: "Consulta las faltas documentadas por escuela, titular y periodo.",
     icon: FaClipboardCheck,
   },
 };
@@ -46,7 +46,9 @@ export function Workspace({ module, view, children }: {
       </nav>
     </div>}
     {view === "practica" && <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-      La evaluación ejecuta el modelo entrenado sobre un conjunto sintético de validación. Las decisiones y evidencias se registran en <Link to="?" className="font-semibold underline">Operación</Link>.
+      La evaluación ejecuta el modelo entrenado sobre un conjunto sintético de validación. {module === "inasistencia"
+        ? <>Consulta las faltas documentadas en <Link to="?" className="font-semibold underline">Operación</Link>.</>
+        : <>Las decisiones y evidencias se registran en <Link to="?" className="font-semibold underline">Operación</Link>.</>}
     </p>}
     {children}
   </div>;

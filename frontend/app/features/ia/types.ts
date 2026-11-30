@@ -15,29 +15,46 @@ export interface Demand {
   turnos: DemandSlot[];
 }
 
-export interface AttendanceSlot {
+export interface ReservationTurn {
   detalle_id: number;
   permiso_id: number;
-  usuario_id: number | null;
-  codigo: string | null;
+  usuario_id: number;
+  codigo: string;
+  rol: string;
   losa: string;
   fecha: string;
   hora_inicio: string;
   hora_fin: string;
-  resultado: string;
-  asistencia_id: number | null;
-  evidencia: string | null;
-  actor_id: number | null;
-  registrado: string | null;
-  registrable: boolean;
-  predecible: boolean;
 }
 
-export interface Risk {
-  disponible: boolean;
-  riesgo?: number;
-  nivel?: string;
-  mensaje: string;
+export interface SecurityTurn extends ReservationTurn {
+  falta_id: number | null;
+  evidencia: string | null;
+}
+
+export interface Absence extends ReservationTurn {
+  falta_id: number;
+  estado: "vigente" | "anulada";
+  nombre: string | null;
+  escuela: string | null;
+  evidencia: string;
+  registrado: string;
+  registrado_por: string;
+  correccion: { motivo: string; fecha: string; actor_id: number } | null;
+}
+
+export interface AbsenceReport {
+  faltas: Absence[];
+  hay_mas: boolean;
+  padron_disponible: boolean;
+  escuelas: string[];
+  losas: { id: number; nombre: string }[];
+  resumen: {
+    vigentes: number;
+    anuladas: number;
+    por_escuela: { escuela: string; total: number }[];
+    por_alumno: { codigo: string; nombre: string; escuela: string; total: number }[];
+  };
 }
 
 export interface Measure {

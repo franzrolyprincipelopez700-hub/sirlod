@@ -89,7 +89,6 @@ def activity(now: datetime, courts: list[int], student_count: int) -> dict[str, 
     blocked = {start + timedelta(days=34), start + timedelta(days=72), today + timedelta(days=5)}
     permits: list[tuple[Any, ...]] = []
     details: list[tuple[Any, ...]] = []
-    attendance: list[tuple[Any, ...]] = []
     attempts: list[tuple[Any, ...]] = []
     notifications: list[tuple[Any, ...]] = []
     weekly: Counter[tuple[int, int, int]] = Counter()
@@ -170,24 +169,10 @@ def activity(now: datetime, courts: list[int], student_count: int) -> dict[str, 
                         day < today,
                     )
                 )
-                checked = ends + timedelta(minutes=15)
-                if state == "Aceptado" and checked < now:
-                    outcome = rng.choices(["asistio", "inasistencia", "sin_verificar"], [84, 13, 3])[0]
-                    attendance.append(
-                        (
-                            len(attendance) + 1,
-                            permission,
-                            2,
-                            outcome,
-                            f"Control de garita · {day:%d/%m/%Y} · turno {permission}",
-                            checked,
-                        )
-                    )
     return {
         "dias_bloqueados": [(i, day, "Mantenimiento programado") for i, day in enumerate(sorted(blocked), 1)],
         "permisos": permits,
         "detalle_permisos": details,
-        "ml_asistencias": attendance,
         "ml_intentos": attempts,
         "notificacion": notifications,
     }
@@ -280,13 +265,6 @@ async def populate(db: asyncpg.Connection, password: str, documents: list[tuple[
     )
     await db.execute("ALTER TABLE permisos ALTER COLUMN duracion_t DROP DEFAULT")
     await db.execute("ALTER TABLE detalle_permisos ALTER COLUMN duracion DROP DEFAULT")
-    await copy(
-        db,
-        APP,
-        "ml_asistencias",
-        "id detalle_id actor_id resultado evidencia registrado",
-        rows["ml_asistencias"],
-    )
     await copy(
         db, APP, "ml_intentos", "id usuario_id permiso_id resultado franja ocurrido", rows["ml_intentos"]
     )

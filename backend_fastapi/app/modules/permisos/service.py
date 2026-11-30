@@ -35,7 +35,7 @@ from app.models import (
     User,
 )
 from app.modules.learning.discipline import check_reservation_access
-from app.modules.learning.models import Attempt, Attendance
+from app.modules.learning.models import SEEDED_ATTENDANCE_EVIDENCE, Attempt, Attendance
 from app.modules.permisos.document_review import analyze_document, rejection_reasons
 from app.modules.permisos.schemas import DetallePermisoIn, PermisoIn, PermisoTrabajadorIn
 
@@ -765,7 +765,10 @@ async def update_status(db: AsyncSession, permission_id: int, estado: str, worke
     if estado == "Cancelado" and current_status == "Aceptado":
         latest = (
             select(Attendance.resultado).distinct(Attendance.detalle_id).join(DetallePermiso)
-            .where(DetallePermiso.id_p == permission_id)
+            .where(
+                DetallePermiso.id_p == permission_id,
+                ~Attendance.evidencia.regexp_match(SEEDED_ATTENDANCE_EVIDENCE),
+            )
             .order_by(Attendance.detalle_id, Attendance.id.desc()).subquery()
         )
         if await db.scalar(select(latest.c.resultado).where(latest.c.resultado != "sin_verificar").limit(1)):

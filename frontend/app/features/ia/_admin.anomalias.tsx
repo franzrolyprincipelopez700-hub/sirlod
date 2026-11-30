@@ -232,12 +232,11 @@ export default function AnomalyWorkspace() {
               El análisis automático requiere un modelo operativo activo.
               <Link className="ml-1 font-semibold underline" to="?vista=evaluacion">Explorar la evaluación del modelo</Link>.
             </p>}
-          <details open={Boolean(filters.asistencia || filters.alerta) || undefined} className="space-y-2">
+          <details open={Boolean(filters.alerta) || undefined} className="space-y-2">
             <summary className="cursor-pointer font-medium">Registrar incidente con evidencia</summary>
             <Operation intent="incidente" label="Registrar incidente">
               <Input type="number" min={1} name="usuario_id" label="ID interno del usuario" defaultValue={filters.usuario} required />
-              <Input type="number" min={1} name="asistencia_id" label="Registro de inasistencia (si corresponde)" defaultValue={filters.asistencia} />
-              <Input name="referencia_hecho" label="Referencia del acta o registro para otros hechos" minLength={8} maxLength={2000} />
+              <Input name="referencia_hecho" label="Referencia del acta o registro del hecho" minLength={8} maxLength={2000} required />
               <Input type="datetime-local" name="ocurrido" label="Fecha del hecho en hora de Lima (opcional)" />
               <Reason name="evidencia" label="Hecho y fuente verificable" />
               {filters.alerta && <input type="hidden" name="alerta_id" value={filters.alerta} />}

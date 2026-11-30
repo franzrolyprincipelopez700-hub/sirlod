@@ -9,6 +9,8 @@ from sqlalchemy.sql import func
 
 from app.models import Base
 
+SEEDED_ATTENDANCE_EVIDENCE = r"^Control de garita · [0-9]{2}/[0-9]{2}/[0-9]{4} · turno [0-9]+$"
+
 
 class ModelVersion(Base):
     __tablename__ = "ml_modelos"

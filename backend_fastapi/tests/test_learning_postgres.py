@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.clock import LIMA, campus_now, utc_now
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_tokens, hash_password
 from app.main import app
@@ -243,13 +244,12 @@ async def test_available_recommendations_auth_and_concurrent_booking(pg, monkeyp
     assert (await ok(client, "GET", f"/ocupacion?fecha={today}", headers=STUDENT))["turnos"] == []
 
 
-async def register(client, date_id, value="inasistencia"):
+async def register(client, date_id):
     return await ok(
         client,
         "POST",
         f"/asistencias/{date_id}",
         {
-            "resultado": value,
             "evidencia": "Registro presencial de garita",
         },
         headers=SECURITY,
@@ -290,16 +290,17 @@ async def test_dashboard_counts_observed_activity_and_previews_without_writes(pg
     assert requests == {"Aceptado": 3, "Cancelado": 1}
 
 
-async def new_case(client, attendance_id=None):
+async def new_case(client, detail_id, attendance_id):
     return await ok(
         client,
         "POST",
-        "/incidentes",
+        f"/asistencias/{detail_id}/incidentes",
         {
-            "usuario_id": 1,
-            "asistencia_id": attendance_id,
+            "falta_id": attendance_id,
+            "referencia_hecho": "Acta de garita firmada",
             "evidencia": "Acta verificable de hechos",
         },
+        SECURITY,
     )
 
 
@@ -361,10 +362,7 @@ async def test_attendance_restriction_expiry_and_unjust_penalty_correction(pg):
     old = [await permit(factory, today - timedelta(days=offset), time(8), time(9)) for offset in (5, 4, 3)]
     cancelled = await permit(factory, today - timedelta(days=6), time(8), time(9), "Cancelado")
     turns = (await ok(client, "GET", "/asistencias?codigo=10000001", headers=SECURITY))["turnos"]
-    roll = {turn["detalle_id"]: turn["resultado"] for turn in turns}
-    assert roll[future] == "pendiente"
-    assert roll[cancelled] == "cancelado"
-    assert roll[old[0]] == "sin_verificar"
+    assert {turn["detalle_id"]: turn["falta_id"] for turn in turns} == dict.fromkeys(old)
     for detail in (future, cancelled):
         fail = await client.post(
             PREFIX + f"/asistencias/{detail}",
@@ -379,8 +377,11 @@ async def test_attendance_restriction_expiry_and_unjust_penalty_correction(pg):
     assert same[0]["id"] == same[1]["id"]
     presence = [same[0], await register(client, old[1]), await register(client, old[2])]
     turns = (await ok(client, "GET", "/asistencias", headers=SECURITY))["turnos"]
-    assert next(turn for turn in turns if turn["detalle_id"] == old[0])["asistencia_id"] == same[0]["id"]
-    cases = [await new_case(client, result["id"]) for result in presence]
+    assert next(turn for turn in turns if turn["detalle_id"] == old[0])["falta_id"] == same[0]["id"]
+    cases = [
+        await new_case(client, detail, result["id"])
+        for detail, result in zip(old, presence, strict=True)
+    ]
     preventive = await policy(client, measure="preventiva", hours=2)
     case_path = f"/incidentes/{cases[0]['id']}/medidas"
     draft = await client.post(PREFIX + case_path, headers=ADMIN, json=penalty(preventive, 1))
@@ -422,7 +423,10 @@ async def test_attendance_restriction_expiry_and_unjust_penalty_correction(pg):
             "motivo": "Se comprobó un error en la segunda acta",
         },
     )
-    await register(client, old[1], "asistio")
+    await ok(
+        client, "POST", f"/asistencias/{old[1]}/anular/{presence[1]['id']}",
+        {"motivo": "El acta posterior comprueba el error"}, SECURITY,
+    )
     history = await ok(client, "GET", "/expedientes/1")
     assert history["infracciones_validas"] == 1
     assert any(m["estado"] == "anulada" for m in history["medidas"])
@@ -454,8 +458,99 @@ async def test_attendance_restriction_expiry_and_unjust_penalty_correction(pg):
     assert (await ok(client, "GET", "/expedientes/1"))["infracciones_validas"] == 2
     async with factory() as db:
         rows = await datasets.no_show_samples(db)
-        assert Counter(row.label for row in rows) == {1: 2, 0: 1}
+        assert Counter(row.label for row in rows) == {1: 2}
         await discipline.check_reservation_access(db, 1)
+
+
+async def test_absences_report_registers_only_verified_faults_and_preserves_corrections(pg, monkeypatch):
+    factory, client = pg
+    service_date = campus_now().date() - timedelta(days=2)
+    target = await permit(factory, service_date, time(8), time(9))
+    undocumented = await permit(factory, service_date, time(9), time(10), user=2)
+    historic = await permit(factory, service_date, time(10), time(11), user=2)
+    seeded = await permit(factory, service_date, time(11), time(12))
+    monkeypatch.setattr(settings, "unheval_source", "postgresql")
+    monkeypatch.setattr(settings, "unheval_postgres_view", "vista_usuario")
+    async with factory.begin() as db:
+        await db.execute(text("""
+            CREATE VIEW vista_usuario AS
+            SELECT * FROM (VALUES ('10000001', 'Lucía Ramos', 'Ingeniería'),
+                                 ('10000002', 'Diego Ruiz', 'Derecho'))
+                AS datos(codigo, nombre_completo, escuela)
+        """))
+        await db.execute(
+            text("""
+                INSERT INTO ml_asistencias(detalle_id, actor_id, resultado, evidencia)
+                VALUES (:historic, 2, 'asistio', 'Planilla histórica firmada'),
+                       (:seeded, 2, 'inasistencia', :seeded_evidence)
+            """),
+            {
+                "historic": historic,
+                "seeded": seeded,
+                "seeded_evidence": f"Control de garita · {service_date:%d/%m/%Y} · turno {seeded}",
+            },
+        )
+
+    path = PREFIX + f"/asistencias/{target}"
+    data = {"evidencia": "Verificación personal en el acceso"}
+    assert (await client.post(path, json=data)).status_code == 401
+    for actor in (ADMIN, STUDENT):
+        assert (await client.post(path, headers=actor, json=data)).status_code == 403
+    for result in ("asistio", "sin_verificar"):
+        rejected = await client.post(path, headers=SECURITY, json={**data, "resultado": result})
+        assert rejected.status_code == 422
+    assert (await client.get(PREFIX + "/asistencias", headers=ADMIN)).status_code == 403
+    assert (await client.get(PREFIX + "/inasistencias", headers=SECURITY)).status_code == 403
+    assert (await client.get(PREFIX + "/inasistencias", headers=STUDENT)).status_code == 403
+    assert not (await ok(client, "GET", "/inasistencias"))["faltas"]
+
+    record = await register(client, target)
+    assert (await client.post(path, headers=SECURITY, json=data)).status_code == 409
+    response = await ok(client, "GET", "/inasistencias?escuela=Ingenier%C3%ADa&alumno=Ramos&losa=1")
+    assert response["padron_disponible"]
+    assert {row["detalle_id"] for row in response["faltas"]} == {target}
+    entry, = response["faltas"]
+    assert (entry["nombre"], entry["escuela"], entry["registrado_por"]) == (
+        "Lucía Ramos", "Ingeniería", "Guardia Test Test",
+    )
+    assert response["resumen"]["por_escuela"] == [{"escuela": "Ingeniería", "total": 1}]
+    assert response["resumen"]["por_alumno"][0]["total"] == 1
+    assert not (await ok(client, "GET", "/inasistencias?escuela=Derecho"))["faltas"]
+    turns = (await ok(client, "GET", "/asistencias", headers=SECURITY))["turnos"]
+    assert {row["detalle_id"] for row in turns} == {target, undocumented, seeded}
+
+    no_admin_link = await client.post(PREFIX + "/incidentes", headers=ADMIN, json={
+        "usuario_id": 1, "asistencia_id": record["id"], "evidencia": "Falta documentada en garita",
+    })
+    assert no_admin_link.status_code == 403
+    wrong_turn = await client.post(
+        PREFIX + f"/asistencias/{undocumented}/incidentes",
+        headers=SECURITY,
+        json={
+            "falta_id": record["id"],
+            "referencia_hecho": "Acta de garita 01",
+            "evidencia": "Acta revisada en garita",
+        },
+    )
+    assert wrong_turn.status_code == 409
+    other = await ok(client, "POST", f"/asistencias/{undocumented}/incidentes", {
+        "referencia_hecho": "Acta de garita 02", "evidencia": "Daño constatado mediante acta",
+    }, SECURITY)
+    assert other["tipo"] == "otro" and other["usuario_id"] == 2
+
+    undo = f"/asistencias/{target}/anular/{record['id']}"
+    reason = {"motivo": "Se comprobó un error en el registro de turno"}
+    assert (await client.post(PREFIX + undo, headers=ADMIN, json=reason)).status_code == 403
+    await ok(client, "POST", undo, reason, SECURITY)
+    assert (await client.post(PREFIX + undo, headers=SECURITY, json=reason)).status_code == 409
+    assert not (await ok(client, "GET", "/inasistencias"))["faltas"]
+    audit = await ok(client, "GET", "/inasistencias?estado=anulada")
+    assert audit["resumen"]["vigentes"] == 0 and audit["resumen"]["anuladas"] == 1
+    entry, = audit["faltas"]
+    assert entry["falta_id"] == record["id"] and entry["correccion"]["motivo"] == reason["motivo"]
+    async with factory() as db:
+        samples = await datasets.no_show_samples(db)
+        assert Counter(row.label for row in samples) == {0: 1}
 
 
 async def test_registry_demo_isolation_and_no_show_fallback(pg):

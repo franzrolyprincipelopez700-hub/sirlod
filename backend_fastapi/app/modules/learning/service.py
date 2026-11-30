@@ -8,19 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import LIMA, campus_now, utc_now
 from app.core.exceptions import AppError
-from app.models import ConfiguracionGlobal, DetallePermiso, DiaBloqueado, Disciplina, Losa, Permiso, User
+from app.models import ConfiguracionGlobal, DetallePermiso, DiaBloqueado, Disciplina, Losa, Permiso
 from app.modules.learning.datasets import (
     anomaly_samples,
     confirmation,
     demand_history,
     demo_samples,
-    latest_attendance,
 )
 from app.modules.learning.discipline import check_reservation_access
 from app.modules.learning.features import Features, calendar, hours, no_show_features, week_start
-from app.modules.learning.models import Attendance, Incident, ModelVersion, Prediction
+from app.modules.learning.models import Incident, ModelVersion, Prediction
 from app.modules.learning.registry import active_model, model_artifact, scores
-from app.modules.learning.schemas import AttendanceIn, Kind, Module
+from app.modules.learning.schemas import Kind, Module
 from app.modules.learning.training import newer_than_fit
 from app.modules.permisos import service as booking
 from app.modules.permisos.schemas import DetallePermisoIn
@@ -180,89 +179,6 @@ async def attendance_context(
     return row[0], row[1], row[2]
 
 
-async def register_attendance(
-    db: AsyncSession, detail_id: int, payload: AttendanceIn, actor: int
-) -> Attendance:
-    detail, permit, _ = await attendance_context(db, detail_id, lock=True)
-    if permit.estado != "Aceptado":
-        raise AppError("El turno debe pertenecer a un permiso confirmado", 409)
-    if datetime.combine(detail.fecha, detail.hora_fin, LIMA) > utc_now():
-        raise AppError("El turno debe haber concluido antes de registrar el resultado", 409)
-    previous = await db.scalar(
-        select(Attendance).where(Attendance.detalle_id == detail_id).order_by(Attendance.id.desc()).limit(1)
-    )
-    if previous and previous.resultado == payload.resultado and previous.evidencia == payload.evidencia:
-        return previous
-    if previous and await db.scalar(
-        select(Incident.id)
-        .where(Incident.asistencia_id == previous.id, Incident.estado.in_(("pendiente", "confirmado")))
-        .limit(1)
-    ):
-        raise AppError("Resuelve primero el incidente asociado al registro anterior", 409)
-    record = Attendance(detalle_id=detail_id, actor_id=actor, **payload.model_dump())
-    db.add(record)
-    await db.flush()
-    return record
-
-
-async def list_attendance(
-    db: AsyncSession,
-    start: date,
-    end: date,
-    *,
-    search: str = "",
-    offset: int = 0,
-) -> list[dict[str, Any]]:
-    if start > end or (end - start).days > 31:
-        raise AppError("Usa un intervalo de hasta 32 días", 422)
-    latest = latest_attendance()
-    query = (
-        select(DetallePermiso, Permiso, Losa.nombre, User.codigo, Attendance)
-        .select_from(DetallePermiso)
-        .join(Permiso, Permiso.id_p == DetallePermiso.id_p)
-        .join(Losa, Losa.id_l == DetallePermiso.id_l)
-        .outerjoin(User, User.id_u == Permiso.id_u)
-        .outerjoin(latest, latest.c.detalle_id == DetallePermiso.id_d)
-        .outerjoin(Attendance, Attendance.id == latest.c.latest)
-        .where(DetallePermiso.fecha.between(start, end), Permiso.estado.in_(("Aceptado", "Cancelado")))
-        .order_by(DetallePermiso.fecha.desc(), DetallePermiso.hora_inicio, DetallePermiso.id_d)
-        .offset(offset)
-        .limit(100)
-    )
-    if search:
-        query = query.where(User.codigo.contains(search, autoescape=True))
-    result = []
-    now = campus_now()
-    for detail, permit, court_name, code, attendance in (await db.execute(query)).all():
-        finished = datetime.combine(detail.fecha, detail.hora_fin, LIMA) <= now
-        status = "pendiente" if not finished else "sin_verificar"
-        if permit.estado == "Cancelado":
-            status = "cancelado"
-        elif attendance:
-            status = attendance.resultado
-        result.append(
-            {
-                "detalle_id": detail.id_d,
-                "permiso_id": permit.id_p,
-                "usuario_id": permit.id_u,
-                "codigo": code,
-                "losa": court_name,
-                "fecha": detail.fecha,
-                "hora_inicio": detail.hora_inicio,
-                "hora_fin": detail.hora_fin,
-                "resultado": status,
-                "asistencia_id": attendance.id if attendance else None,
-                "evidencia": attendance.evidencia if attendance else None,
-                "actor_id": attendance.actor_id if attendance else None,
-                "registrado": attendance.registrado if attendance else None,
-                "registrable": finished and permit.estado == "Aceptado",
-                "predecible": permit.estado == "Aceptado"
-                and now < datetime.combine(detail.fecha, detail.hora_inicio, LIMA),
-            }
-        )
-    return result
-
-
 async def risk(db: AsyncSession, detail_id: int) -> dict[str, Any]:
     detail, permit, court = await attendance_context(db, detail_id, lock=True)
     starts = datetime.combine(detail.fecha, detail.hora_inicio, LIMA)
@@ -299,8 +215,8 @@ def risk_result(model: ModelVersion, probability: float) -> dict[str, Any]:
         "nivel": level,
         "version": model.version,
         "mensaje": {
-            "alto": "Seguimiento prioritario. Verifica el turno con el titular "
-            "y registra la asistencia al cierre.",
+            "alto": "Seguimiento prioritario. Verifica el turno con el titular. "
+            "Seguridad documentará cualquier inasistencia comprobada al cierre.",
             "medio": "Considera recordar el turno y confirmar los datos de la reserva.",
             "bajo": "Continúa con el seguimiento habitual.",
         }[level],

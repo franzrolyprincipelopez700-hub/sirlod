@@ -57,7 +57,7 @@ export async function action({ request }: ActionFunctionArgs) {
         break;
       case "incidente":
         result = await post("/incidentes", {
-          usuario_id: integer("usuario_id"), asistencia_id: integer("asistencia_id"),
+          usuario_id: integer("usuario_id"),
           alerta_id: integer("alerta_id"), evidencia: field("evidencia"),
           ocurrido: field("ocurrido") ? `${field("ocurrido")}:00-05:00` : null,
           referencia_hecho: field("referencia_hecho") || null,

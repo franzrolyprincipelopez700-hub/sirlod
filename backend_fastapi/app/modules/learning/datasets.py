@@ -21,7 +21,7 @@ from app.modules.learning.features import (
     utc_assumed,
     week_start,
 )
-from app.modules.learning.models import Attempt, Attendance
+from app.modules.learning.models import SEEDED_ATTENDANCE_EVIDENCE, Attempt, Attendance
 from app.modules.learning.schemas import Module
 
 
@@ -84,6 +84,7 @@ def confirmation(created: datetime | None, decided: datetime | None, kind: str) 
 def latest_attendance() -> Subquery:
     return (
         select(Attendance.detalle_id, func.max(Attendance.id).label("latest"))
+        .where(~Attendance.evidencia.regexp_match(SEEDED_ATTENDANCE_EVIDENCE))
         .group_by(Attendance.detalle_id)
         .subquery()
     )

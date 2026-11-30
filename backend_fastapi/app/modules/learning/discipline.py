@@ -10,7 +10,15 @@ from app.core.exceptions import AppError
 from app.core.security import CurrentUser
 from app.core.serialization import model_dict
 from app.models import DetallePermiso, Permiso, Trabajador, User
-from app.modules.learning.models import Appeal, Attendance, Decision, Incident, Measure, Policy
+from app.modules.learning.models import (
+    SEEDED_ATTENDANCE_EVIDENCE,
+    Appeal,
+    Attendance,
+    Decision,
+    Incident,
+    Measure,
+    Policy,
+)
 from app.modules.learning.schemas import IncidentIn, MeasureIn, PolicyIn, ReviewIn
 
 
@@ -128,7 +136,10 @@ async def evidence_is_current(db: AsyncSession, attendance_id: int, user_id: int
         )
     ).one_or_none()
     latest = await db.scalar(
-        select(func.max(Attendance.id)).where(Attendance.detalle_id == attendance.detalle_id)
+        select(func.max(Attendance.id)).where(
+            Attendance.detalle_id == attendance.detalle_id,
+            ~Attendance.evidencia.regexp_match(SEEDED_ATTENDANCE_EVIDENCE),
+        )
     )
     if (
         pair is None

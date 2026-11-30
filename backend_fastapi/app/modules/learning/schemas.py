@@ -9,8 +9,18 @@ Module = Literal["demanda", "anomalias", "inasistencia"]
 MAX_DB_INTEGER = 2_147_483_647
 
 
-class AttendanceIn(BaseModel):
-    resultado: Literal["asistio", "inasistencia", "sin_verificar"]
+class AbsenceIn(BaseModel):
+    resultado: Literal["inasistencia"] = "inasistencia"
+    evidencia: Reason
+
+
+class AbsenceCorrectionIn(BaseModel):
+    motivo: Reason
+
+
+class SecurityIncidentIn(BaseModel):
+    falta_id: int | None = Field(default=None, gt=0)
+    referencia_hecho: Reason
     evidencia: Reason
 
 

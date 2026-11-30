@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useLoaderData } from "react-router";
+import { Link, useLoaderData } from "react-router";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import { data } from "react-router";
 import Swal from "sweetalert2";
@@ -175,6 +175,9 @@ export default function SeguridadModulo() {
             Verificación en garita de permisos vigentes para ingreso a las losas deportivas de la UNHEVAL.
           </p>
         </div>
+        <Link to="/seguridad/asistencia" className="rounded-lg bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100">
+          Ir al registro de faltas
+        </Link>
       </div>
 
       <div className="card-theme p-6">

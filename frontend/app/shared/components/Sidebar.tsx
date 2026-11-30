@@ -22,7 +22,7 @@ const groups = [
   { title: "Analítica", items: [
     { to: "/dashboard/demanda", icon: FaChartLine, label: "Demanda de losas" },
     { to: "/dashboard/anomalias", icon: FaExclamationCircle, label: "Alertas de actividad" },
-    { to: "/dashboard/asistencia", icon: FaClipboardCheck, label: "Asistencia y riesgo" },
+    { to: "/dashboard/asistencia", icon: FaClipboardCheck, label: "Inasistencias registradas" },
   ] },
   { title: "Administración", items: [
     { to: "/dashboard/revision-ia", icon: FaRobot, label: "Revisión automática" },

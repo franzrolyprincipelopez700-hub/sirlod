@@ -15,7 +15,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "revision-ia": "Revisión automática",
   demanda: "Demanda de losas",
   anomalias: "Alertas de actividad",
-  asistencia: "Asistencia",
+  asistencia: "Inasistencias",
   "mi-situacion": "Mi situación",
   reportes: "Reportes",
   notificacion: "Notificaciones",

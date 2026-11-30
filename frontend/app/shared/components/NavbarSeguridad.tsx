@@ -44,7 +44,7 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
               <FaFileAlt /> Permisos
             </NavLink>
             <NavLink to="/seguridad/asistencia" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">
-              <FaCalendarCheck /> Asistencia
+              <FaCalendarCheck /> Registro de faltas
             </NavLink>
 
             <NavLink
@@ -124,7 +124,7 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
             </NavLink>
             <NavLink to="/seguridad/asistencia" onClick={() => setMenuOpen(false)}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-white/10">
-              <FaCalendarCheck /> Asistencia
+              <FaCalendarCheck /> Registro de faltas
             </NavLink>
             <NavLink
               to="/seguridad/perfil"

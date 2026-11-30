@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Any
 
 import httpx
@@ -9,7 +10,7 @@ from app.core.database import session_factory
 
 
 async def _postgres_rows(
-    query: str, parameters: dict[str, str], db: AsyncSession | None
+    query: str, parameters: dict[str, Any], db: AsyncSession | None
 ) -> list[dict[str, Any]]:
     if db is None:
         async with session_factory() as session:
@@ -58,3 +59,28 @@ async def list_usuarios(*, db: AsyncSession | None = None) -> list[dict[str, Any
     if not isinstance(data, list):
         return []
     return [{str(key): value for key, value in item.items()} for item in data if isinstance(item, dict)]
+
+
+async def academic_profiles(
+    codes: Collection[str], *, db: AsyncSession
+) -> dict[str, dict[str, str | None]]:
+    """Fetch only the fields needed to identify reservation holders in reports."""
+    if not codes:
+        return {}
+    if settings.uses_postgres_roster:
+        rows = await _postgres_rows(
+            f"SELECT codigo, nombre_completo, escuela FROM {settings.unheval_view} "
+            "WHERE codigo = ANY(CAST(:codes AS text[]))",
+            {"codes": sorted(codes)},
+            db,
+        )
+    else:
+        rows = await list_usuarios(db=db)
+    return {
+        str(row["codigo"]): {
+            "nombre": str(row["nombre_completo"]) if row.get("nombre_completo") else None,
+            "escuela": str(row["escuela"]) if row.get("escuela") else None,
+        }
+        for row in rows
+        if str(row.get("codigo")) in codes
+    }

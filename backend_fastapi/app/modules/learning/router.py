@@ -11,11 +11,12 @@ from app.core.exceptions import AppError
 from app.core.security import AuthenticatedUser, CurrentUser
 from app.core.serialization import model_dict
 from app.models import User
-from app.modules.learning import discipline, registry, service
+from app.modules.learning import absences, discipline, registry, service
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
 from app.modules.learning.schemas import (
-    AttendanceIn,
+    AbsenceCorrectionIn,
+    AbsenceIn,
     ExplanationIn,
     IncidentIn,
     Kind,
@@ -25,6 +26,7 @@ from app.modules.learning.schemas import (
     PolicyIn,
     PolicyReviewIn,
     ReviewIn,
+    SecurityIncidentIn,
 )
 
 
@@ -33,7 +35,9 @@ async def admin_check(db: DBSession, actor: AuthenticatedUser) -> CurrentUser:
     return actor
 
 
-async def staff_check(db: DBSession, actor: AuthenticatedUser) -> CurrentUser:
+async def security_check(db: DBSession, actor: AuthenticatedUser) -> CurrentUser:
+    if actor.rol != "Seguridad":
+        raise AppError("Solo Seguridad puede registrar y corregir faltas", 403)
     await discipline.staff(db, actor, admin=False)
     return actor
 
@@ -49,7 +53,7 @@ async def private(response: Response) -> None:
 
 
 Admin = Annotated[CurrentUser, Depends(admin_check)]
-Staff = Annotated[CurrentUser, Depends(staff_check)]
+Security = Annotated[CurrentUser, Depends(security_check)]
 Member = Annotated[CurrentUser, Depends(member_check)]
 
 router = APIRouter(prefix="/aprendizaje", tags=["Aprendizaje automático"], dependencies=[Depends(private)])
@@ -130,32 +134,65 @@ async def demand(db: DBSession, _actor: Admin, fecha: date) -> dict[str, Any]:
     return result
 
 
-@router.get("/asistencias")
-async def attendance_list(
+@router.get("/inasistencias")
+async def absence_list(
     db: DBSession,
-    _actor: Staff,
+    _actor: Admin,
     inicio: date | None = None,
     fin: date | None = None,
-    codigo: Annotated[str, Query(max_length=15)] = "",
+    alumno: Annotated[str, Query(max_length=150)] = "",
+    escuela: Annotated[str, Query(max_length=150)] = "",
+    losa: Annotated[int | None, Query(gt=0)] = None,
+    estado: Literal["vigente", "anulada", "todas"] = "vigente",
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
 ) -> dict[str, Any]:
     today = campus_now().date()
-    return {
-        "turnos": await service.list_attendance(
-            db,
-            inicio or today - timedelta(days=7),
-            fin or today + timedelta(days=7),
-            search=codigo,
-            offset=offset,
-        )
-    }
+    return await absences.absence_report(
+        db, inicio or today - timedelta(days=7), fin or today,
+        student=alumno.strip(), school=escuela.strip(), court_id=losa, status=estado, offset=offset,
+    )
+
+
+@router.get("/asistencias")
+async def security_turns(
+    db: DBSession,
+    _actor: Security,
+    inicio: date | None = None,
+    fin: date | None = None,
+    codigo: Annotated[str, Query(max_length=15)] = "",
+    permiso: Annotated[int | None, Query(gt=0)] = None,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> dict[str, Any]:
+    today = campus_now().date()
+    return await absences.security_turns(
+        db, inicio or today - timedelta(days=7), fin or today,
+        search=codigo.strip(), permit_id=permiso, offset=offset,
+    )
 
 
 @router.post("/asistencias/{detalle_id}", status_code=201)
-async def attendance_record(
-    db: DBSession, actor: Staff, detalle_id: int, payload: AttendanceIn
+async def absence_record(
+    db: DBSession, actor: Security, detalle_id: int, payload: AbsenceIn
 ) -> dict[str, Any]:
-    result = await service.register_attendance(db, detalle_id, payload, actor.id)
+    result = await absences.record(db, detalle_id, payload.evidencia, actor.id)
+    await db.commit()
+    return model_dict(result)
+
+
+@router.post("/asistencias/{detalle_id}/anular/{falta_id}")
+async def absence_annul(
+    db: DBSession, actor: Security, detalle_id: int, falta_id: int, payload: AbsenceCorrectionIn
+) -> dict[str, Any]:
+    result = await absences.annul(db, detalle_id, falta_id, payload.motivo, actor.id)
+    await db.commit()
+    return {"id": result.id, "estado": "anulada"}
+
+
+@router.post("/asistencias/{detalle_id}/incidentes", status_code=201)
+async def security_incident(
+    db: DBSession, actor: Security, detalle_id: int, payload: SecurityIncidentIn
+) -> dict[str, Any]:
+    result = await absences.record_incident(db, detalle_id, payload, actor.id)
     await db.commit()
     return model_dict(result)
 
@@ -211,6 +248,8 @@ async def incident_list(
 
 @router.post("/incidentes", status_code=201)
 async def incident_create(db: DBSession, actor: Admin, payload: IncidentIn) -> dict[str, Any]:
+    if payload.asistencia_id is not None:
+        raise AppError("Solo Seguridad puede registrar incidentes vinculados a una inasistencia", 403)
     result = await discipline.create_case(db, payload, actor.id)
     await db.commit()
     return model_dict(result)
