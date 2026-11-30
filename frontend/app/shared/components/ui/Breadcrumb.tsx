@@ -24,6 +24,7 @@ const ROUTE_LABELS: Record<string, string> = {
   seguridad: "Seguridad",
   modulo: "Control de Garita",
   horario: "Horarios y Reservas",
+  predicciones: "Predicción de ocupación",
   permiso: "Mis Permisos",
   user: "Usuario",
   notifs: "Notificaciones",

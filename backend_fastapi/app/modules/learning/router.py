@@ -118,6 +118,11 @@ async def recommendations(
     return await service.forecast(db, fecha, owner=actor.id, kind=tipo, discipline=disciplina)
 
 
+@router.get("/ocupacion")
+async def occupancy(db: DBSession, _actor: Member, fecha: date) -> dict[str, Any]:
+    return await service.forecast(db, fecha, register_predictions=False)
+
+
 @router.post("/demanda")
 async def demand(db: DBSession, _actor: Admin, fecha: date) -> dict[str, Any]:
     result = await service.forecast(db, fecha)

@@ -73,8 +73,8 @@
   --color-status-neutral-soft: #f1f5f9;
   --color-admin-violet: #6d28d9;
   --color-admin-violet-soft: #f5f3ff;
-  --font-sans: "Roboto", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Roboto", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Public Sans", system-ui, "Segoe UI", sans-serif;
+  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
   --color-primary: #1B6EB6;
   --color-primary-dark: #165b8e;
   --color-primary-light: #e8f0fe;
@@ -145,18 +145,56 @@
 body {
   background-color: var(--bg-body);
   color: var(--text-primary);
-  font-family: "Epunda Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Tipografía de títulos con Epunda Slab */
 h1, h2, h3, h4, h5, h6, .font-slab {
-  font-family: "Epunda Slab", ui-serif, Georgia, serif;
+  font-family: var(--font-display);
 }
 
 .font-sans {
-  font-family: "Epunda Sans", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+
+.user-sidebar .admin-nav-heading,
+.user-sidebar .admin-brand-text strong {
+  font-family: var(--font-display);
+}
+
+.user-nav-link {
+  position: relative;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  margin-block: 2px;
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--text-muted);
+  font: 700 16px/1.25 var(--font-display);
+  letter-spacing: .01em;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.user-nav-link:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.user-nav-link[aria-current="page"] {
+  background: var(--color-primary-50);
+  color: var(--color-primary-700);
+}
+
+.user-nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-primary-500);
 }
 
 /* ========== UTILITY CLASSES FOR THEME ========== */

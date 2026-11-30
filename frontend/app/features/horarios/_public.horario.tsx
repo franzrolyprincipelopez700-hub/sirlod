@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useLoaderData, useRevalidator, data, redirect } from "react-router";
+import { Link, useLoaderData, useRevalidator, data, redirect } from "react-router";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import Swal from "sweetalert2";
 import { requireAuth } from "~/services/auth.server";
@@ -15,11 +15,13 @@ import {
 import { Button, Modal } from "~/shared/components/ui";
 import { Recommendations } from "~/features/ia/Recommendations";
 import { campusDate } from "~/features/ia/shared";
+import { CourtGrid, gridCell, gridTones } from "./CourtGrid";
 import {
   FaCheck,
   FaTimes,
   FaCalendarAlt,
   FaClock,
+  FaChartLine,
   FaFileUpload,
   FaCalendarCheck,
   FaInfoCircle,
@@ -94,7 +96,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     throw redirect("/login");
   }
 
-  const [losasData, disciplinasData, configData, ocupadosData] =
+  const [losasData, disciplinasData, configData, ocupadosData, bloqueadosData] =
     await Promise.all([
       api.get("/losas", request).catch(() => ({ data: [] })),
       api
@@ -104,6 +106,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       api
         .get("/permisos/bloqueados-detalle", request)
         .catch(() => ({ data: [], errorCarga: false })),
+      api.get("/dias-bloqueados/", request).catch(() => []),
     ]);
 
   const losasAll = (((losasData as Record<string, unknown>)?.data ||
@@ -129,6 +132,16 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const ocupados = (((ocupadosData as Record<string, unknown>)?.data ||
     ocupadosData ||
     []) as Ocupado[]);
+  const bloqueados = Array.isArray(bloqueadosData)
+    ? (bloqueadosData as { fecha: string }[]).map((dia) => fechaCivil(dia.fecha))
+    : [];
+  const fechaHoy = campusDate.format(new Date());
+  const consulta = new URL(request.url).searchParams.get("fecha") ?? "";
+  const civil = new Date(consulta + "T12:00:00Z");
+  const fechaInicial = /^\d{4}-\d{2}-\d{2}$/.test(consulta) && consulta >= fechaHoy
+    && !Number.isNaN(civil.getTime()) && civil.toISOString().slice(0, 10) === consulta
+    ? consulta
+    : fechaHoy;
 
   return data(
     {
@@ -136,7 +149,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
       losas,
       disciplinas,
       config,
-      fechaHoy: campusDate.format(new Date()),
+      fechaHoy,
+      fechaInicial,
+      bloqueados,
       ocupados: Array.isArray(ocupados) ? ocupados : [],
     },
     { headers: responseHeadersWithCookies(request) }
@@ -215,20 +230,22 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function HorarioPublic() {
-  const { losas, disciplinas, config, ocupados, fechaHoy } = useLoaderData<typeof loader>();
+  const { losas, disciplinas, config, ocupados, fechaHoy, fechaInicial, bloqueados } = useLoaderData<typeof loader>();
   const { revalidate } = useRevalidator();
 
-  const [tipoPermiso, setTipoPermiso] = useState<"Normal" | "Especial">("Normal");
-  const [fecha, setFecha] = useState(fechaHoy);
+  const [tipoPermiso, setTipoPermiso] = useState<"Normal" | "Especial">(fechaInicial > fechaHoy ? "Especial" : "Normal");
+  const [fecha, setFecha] = useState(fechaInicial);
   const [seleccionados, setSeleccionados] = useState<Seleccion[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [documento, setDocumento] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
+  const diaBloqueado = bloqueados.includes(fecha);
 
   const getDisciplinaNombre = (id_d: number) =>
     disciplinas.find((x) => x.id_d === id_d)?.nombre || "";
 
   const getEstadoHorario = (losaId: number, horario: string) => {
+    if (diaBloqueado) return "Bloqueado";
     const [horaInicio, horaFin] = horario.split(" - ");
     const ocupado = ocupados.find(
       (o) =>
@@ -375,29 +392,24 @@ export default function HorarioPublic() {
     }
   };
 
-  const losasOrdenadas = [...losas].sort((a, b) =>
-    (a.numero_l || "").localeCompare(b.numero_l || "")
-  );
+  const courtColumns = losas.map((losa) => ({ ...losa, disciplina: getDisciplinaNombre(losa.id_d) }));
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto pb-10">
       {/* ─── Encabezado Principal ───────────────────────────────── */}
       <div className="bg-white rounded-2xl p-5 md:p-6 border border-slate-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 text-[#1B6EB6] text-[11px] font-semibold tracking-wide">
-            <FaCalendarCheck size={12} />
-            <span>Sistema Inteligente de Reserva</span>
-          </div>
-          <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight font-slab">
+          <h1 className="flex items-center gap-2 text-3xl font-bold text-slate-900">
+            <FaCalendarCheck size={19} className="text-[#1B6EB6]" aria-hidden="true" />
             Horarios y Disponibilidad
           </h1>
-          <p className="text-xs text-slate-500">
-            Explora las losas deportivas en tiempo real y reserva tu turno al instante.
+          <p className="text-sm text-slate-600">
+            Consulta los turnos de las losas deportivas y elige una franja libre.
           </p>
         </div>
 
         {/* Resumen dinámico de selección para Permiso Especial */}
-        {tipoPermiso === "Especial" && seleccionados.length > 0 && (
+        {tipoPermiso === "Especial" && seleccionados.length > 0 ? (
           <div className="flex items-center gap-3 bg-linear-to-r from-blue-500 to-indigo-600 p-2.5 px-4 rounded-xl text-white shadow-md">
             <div>
               <p className="text-[11px] text-blue-100 font-medium">Bloques marcados</p>
@@ -411,11 +423,17 @@ export default function HorarioPublic() {
               Continuar solicitud →
             </button>
           </div>
+        ) : (
+          <Link to={"/predicciones?" + new URLSearchParams({ fecha })} className="inline-flex min-h-10 w-fit items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-100">
+            <FaChartLine aria-hidden="true" /> Ver predicción de ocupación
+          </Link>
         )}
       </div>
 
-      <Recommendations key={`${fecha}:${tipoPermiso}`} date={fecha} kind={tipoPermiso}
-        disciplines={disciplinas} select={toggleEstado} />
+      {!diaBloqueado && (
+        <Recommendations key={`${fecha}:${tipoPermiso}`} date={fecha} kind={tipoPermiso}
+          disciplines={disciplinas} select={toggleEstado} />
+      )}
 
       {/* ─── Panel de Configuración de Filtros ──────────────────── */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs space-y-4">
@@ -428,6 +446,7 @@ export default function HorarioPublic() {
             <div className="grid grid-cols-2 p-1 bg-slate-100/90 rounded-xl border border-slate-200/70">
               <button
                 type="button"
+                aria-pressed={tipoPermiso === "Normal"}
                 onClick={() => handleTipoPermisoChange("Normal")}
                 className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   tipoPermiso === "Normal"
@@ -440,6 +459,7 @@ export default function HorarioPublic() {
               </button>
               <button
                 type="button"
+                aria-pressed={tipoPermiso === "Especial"}
                 onClick={() => handleTipoPermisoChange("Especial")}
                 className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   tipoPermiso === "Especial"
@@ -500,8 +520,8 @@ export default function HorarioPublic() {
               <span className="w-2 h-2 rounded-full bg-slate-400" />
               <span>Pasado</span>
             </div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-[#1B6EB6] border border-blue-200 font-bold text-[11px]">
-              <span className="w-2 h-2 rounded-full bg-[#1B6EB6]" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white border border-emerald-700 font-bold text-[11px]">
+              <FaCheck size={9} aria-hidden="true" />
               <span>Seleccionado</span>
             </div>
           </div>
@@ -513,110 +533,49 @@ export default function HorarioPublic() {
         </div>
       </div>
 
-      {/* ─── Tabla / Grilla de Horarios Moderna ────────────────── */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="max-h-[66vh] max-w-full overflow-auto scrollbar-thin">
-          <table className="w-full min-w-max border-collapse text-left">
-            {/* Cabecera pegajosa */}
-            <thead className="sticky top-0 z-20 bg-slate-900 text-white shadow-xs">
-              <tr>
-                <th className="sticky left-0 z-30 min-w-[130px] bg-slate-950 px-4 py-3.5 text-xs font-black uppercase tracking-wider text-slate-300 border-r border-slate-800">
-                  <div className="flex items-center gap-1.5">
-                    <FaClock className="text-slate-400" />
-                    <span>Horario</span>
-                  </div>
-                </th>
-                {losasOrdenadas.map((losa) => (
-                  <th
-                    key={losa.id_l}
-                    className="min-w-[150px] border-r border-slate-800 px-4 py-3 text-center last:border-r-0"
-                  >
-                    <div className="font-extrabold text-white text-xs tracking-tight">
-                      {losa.nombre}
-                    </div>
-                    <div className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-white/10 text-cyan-200 text-[10px] font-medium tracking-tight">
-                      {getDisciplinaNombre(losa.id_d)}
-                    </div>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-
-            {/* Filas de horas */}
-            <tbody className="divide-y divide-slate-100">
-              {horarios.map((horario, idx) => (
-                <tr
-                  key={horario}
-                  className={`transition-colors ${
-                    idx % 2 === 0 ? "bg-white" : "bg-slate-50/40"
-                  } hover:bg-slate-50/80`}
+      {diaBloqueado ? (
+        <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900">
+          Las reservas están cerradas para esta fecha. Elige otro día.
+        </p>
+      ) : courtColumns.length === 0 ? (
+        <p role="status" className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-600">
+          No hay losas disponibles para consultar.
+        </p>
+      ) : (
+        <CourtGrid label="Horarios de reservas por hora y losa" courts={courtColumns} intervals={horarios}
+          cell={(losa, horario) => {
+            const estado = getEstadoHorario(losa.id_l, horario);
+            const elegido = seleccionados.some((s) => s.losaId === losa.id_l && s.horario === horario);
+            if (estado === "Disponible") {
+              return (
+                <button
+                  type="button"
+                  aria-pressed={elegido}
+                  aria-label={`${elegido ? "Elegido" : "Libre"} · ${losa.nombre} · ${horario}`}
+                  className={`${gridCell} cursor-pointer transition ${elegido ? gridTones.selected : gridTones.green + " hover:shadow-[inset_0_0_0_2px_#059669]"}`}
+                  onClick={() => toggleEstado(losa.id_l, horario)}
                 >
-                  {/* Columna de hora sticky */}
-                  <td className="sticky left-0 z-10 border-r border-slate-200 bg-slate-100/90 backdrop-blur-xs px-3.5 py-2 text-center text-xs font-mono font-bold text-slate-700 shadow-xs">
-                    {horario}
-                  </td>
+                  <FaCheck aria-hidden="true" />
+                  {elegido ? "Elegido" : "Libre"}
+                </button>
+              );
+            }
 
-                  {/* Celdas de cada losa */}
-                  {losasOrdenadas.map((losa) => {
-                    const estado = getEstadoHorario(losa.id_l, horario);
-                    const seleccionado = seleccionados.some(
-                      (s) => s.losaId === losa.id_l && s.horario === horario
-                    );
-
-                    let botonClase = "";
-                    let etiqueta = "";
-                    let icono = null;
-
-                    if (estado === "Disponible" && seleccionado) {
-                      botonClase =
-                        "bg-[#1B6EB6] text-white shadow-sm ring-2 ring-[#1B6EB6]/30 font-bold hover:bg-[#155994]";
-                      etiqueta = "Elegido";
-                      icono = <FaCheck className="text-[10px]" />;
-                    } else if (estado === "Disponible") {
-                      botonClase =
-                        "bg-emerald-50 text-slate-900 border border-emerald-300 hover:bg-emerald-500 hover:text-white hover:border-emerald-500 font-bold shadow-2xs hover:shadow-sm cursor-pointer";
-                      etiqueta = "Libre";
-                      icono = <span className="w-2 h-2 rounded-full bg-emerald-500 group-hover:bg-white shrink-0" />;
-                    } else if (estado === "Ocupado") {
-                      botonClase =
-                        "bg-rose-50/70 text-slate-900 border border-rose-200/90 cursor-not-allowed font-bold";
-                      etiqueta = "Ocupado";
-                      icono = <FaTimes className="text-[10px] text-rose-600 shrink-0" />;
-                    } else if (estado === "Pendiente") {
-                      botonClase =
-                        "bg-amber-50 text-slate-900 border border-amber-300 cursor-not-allowed font-bold";
-                      etiqueta = "Revisión";
-                      icono = <FaClock className="text-[10px] text-amber-600 shrink-0" />;
-                    } else {
-                      botonClase =
-                        "bg-slate-100 text-slate-800 border border-slate-300/80 cursor-not-allowed font-semibold opacity-90";
-                      etiqueta = "Pasado";
-                      icono = <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0" />;
-                    }
-
-                    return (
-                      <td
-                        key={`${losa.id_l}-${horario}`}
-                        className="p-1.5 border-r border-slate-100 last:border-r-0 text-center"
-                      >
-                        <button
-                          type="button"
-                          className={`group w-full h-9 rounded-xl px-2 text-xs flex items-center justify-center gap-1.5 transition-all duration-150 active:scale-95 ${botonClase}`}
-                          disabled={estado !== "Disponible"}
-                          onClick={() => toggleEstado(losa.id_l, horario)}
-                        >
-                          {icono}
-                          <span>{etiqueta}</span>
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            const status = {
+              Ocupado: { label: "Ocupado", tone: gridTones.red, Icon: FaTimes },
+              Pendiente: { label: "En revisión", tone: gridTones.amber, Icon: FaClock },
+              Expirado: { label: "Pasado", tone: gridTones.neutral, Icon: FaClock },
+              Bloqueado: { label: "Bloqueado", tone: gridTones.neutral, Icon: FaTimes },
+            }[estado];
+            return (
+              <span className={gridCell + " " + status.tone}>
+                <status.Icon aria-hidden="true" />
+                {status.label}
+              </span>
+            );
+          }}
+        />
+      )}
 
       {/* Modal de confirmación simple */}
       <Modal
@@ -641,7 +600,7 @@ export default function HorarioPublic() {
             <div className="pt-1 border-t border-slate-200">
               {seleccionados.map((s) => (
                 <div key={`${s.losaId}-${s.horario}`} className="flex justify-between py-0.5">
-                  <span>{losasOrdenadas.find((l) => l.id_l === s.losaId)?.nombre}</span>
+                  <span>{losas.find((l) => l.id_l === s.losaId)?.nombre}</span>
                   <span className="font-mono text-slate-600">{s.horario}</span>
                 </div>
               ))}

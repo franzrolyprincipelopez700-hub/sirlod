@@ -134,6 +134,7 @@ async def forecast(
             {
                 **slot.model_dump(mode="json"),
                 "losa": courts[slot.id_l].nombre,
+                "numero_l": courts[slot.id_l].numero_l,
                 "disciplina_id": courts[slot.id_l].id_d,
                 "disponible": free,
                 "demanda": rate,

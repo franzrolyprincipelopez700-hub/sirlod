@@ -1,6 +1,7 @@
 export interface DemandSlot {
   id_l: number;
   losa: string;
+  numero_l: string;
   fecha: string;
   hora_inicio: string;
   hora_fin: string;

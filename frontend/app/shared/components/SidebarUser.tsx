@@ -4,6 +4,7 @@ import {
   FaHome,
   FaFutbol,
   FaClock,
+  FaChartLine,
   FaFileAlt,
   FaShieldAlt,
   FaBell,
@@ -27,6 +28,7 @@ const navItems = [
   { to: "/inicio", icon: FaHome, label: "Inicio" },
   { to: "/losas", icon: FaFutbol, label: "Losas Deportivas" },
   { to: "/horario", icon: FaClock, label: "Horarios de Atención" },
+  { to: "/predicciones", icon: FaChartLine, label: "Predicción de ocupación" },
   { to: "/permiso", icon: FaFileAlt, label: "Mis Permisos" },
   { to: "/mi-situacion", icon: FaShieldAlt, label: "Mi situación" },
   { to: "/notificaciones", icon: FaBell, label: "Notificaciones" },
@@ -58,7 +60,7 @@ export function SidebarUser({
   const inicial = (nombre || "U").charAt(0).toUpperCase();
 
   return (
-    <nav className="admin-sidebar" aria-label="Menú del estudiante">
+    <nav className="admin-sidebar user-sidebar" aria-label="Menú del portal de reservas">
       {/* ── Header compacto de 56px ── */}
       <div className="admin-brand-compact">
         <NavLink to="/losas" className="admin-brand-logo" onClick={onClose} aria-label="Ir a losas">
@@ -67,7 +69,7 @@ export function SidebarUser({
           </span>
           <span className="admin-brand-text">
             <strong>SIRLOD<span className="text-[var(--color-primary-500)]">.</span></strong>
-            <span className="block text-[10px] text-slate-400 font-medium tracking-tight -mt-0.5">Portal Alumnos</span>
+            <span className="block text-[10px] text-slate-500 font-medium tracking-tight -mt-0.5">Portal de reservas</span>
           </span>
         </NavLink>
         {/* Botón toggle sidebar */}
@@ -87,20 +89,14 @@ export function SidebarUser({
 
       {/* ── Grupos de navegación scrollables ── */}
       <div className="admin-nav-groups">
-        <section aria-label="Servicios Estudiantiles">
+        <section aria-label="Servicios">
           <p className="admin-nav-heading">Servicios</p>
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               onClick={onClose}
-              className={({ isActive }) =>
-                `relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-all ${
-                  isActive
-                    ? "bg-blue-50 text-[#1B6EB6] font-bold shadow-xs before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-[#1B6EB6] before:rounded-r-full"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                }`
-              }
+              className="user-nav-link"
             >
               <item.icon size={15} className="shrink-0" />
               <span>{item.label}</span>

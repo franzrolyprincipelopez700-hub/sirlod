@@ -195,6 +195,20 @@ async def test_available_recommendations_auth_and_concurrent_booking(pg, monkeyp
     assert (await client.get(PREFIX + "/expedientes/2", headers=STUDENT)).status_code == 403
     assert (await client.get(PREFIX + "/asistencias", headers=STUDENT)).status_code == 403
     await permit(factory, today, time(10, 30), time(11, 30), "Pendiente")
+    path = PREFIX + f"/ocupacion?fecha={today}"
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get(path, headers=SECURITY)).status_code == 403
+    assert (await client.get(path, headers=ADMIN)).status_code == 403
+    for role in ("Alumno", "Docente", "PersonalAdministrativo"):
+        response = await client.get(path, headers=auth(1, role, "usuario"))
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        slots = response.json()["turnos"]
+        assert {slot["numero_l"] for slot in slots} == {"01"}
+        assert {slot["hora_inicio"] for slot in slots if not slot["disponible"]} == {"10:00:00", "11:00:00"}
+        assert all(slot["demanda"] is None and "usuario_id" not in slot for slot in slots)
+    outside = await client.get(PREFIX + f"/ocupacion?fecha={today + timedelta(days=31)}", headers=STUDENT)
+    assert outside.status_code == 422
     result = await ok(client, "GET", f"/recomendaciones?fecha={today}", headers=STUDENT)
     assert result["turnos"]
     assert {turn["id_l"] for turn in result["turnos"]} == {1}
@@ -226,6 +240,7 @@ async def test_available_recommendations_auth_and_concurrent_booking(pg, monkeyp
         await db.execute(text("INSERT INTO dias_bloqueados(fecha,motivo) VALUES (:d,'Prueba')"), {"d": today})
     blocked = await client.get(PREFIX + f"/recomendaciones?fecha={today}", headers=STUDENT)
     assert blocked.json()["code"] == "BLOCKED_DATE"
+    assert (await ok(client, "GET", f"/ocupacion?fecha={today}", headers=STUDENT))["turnos"] == []
 
 
 async def register(client, date_id, value="inasistencia"):
@@ -534,7 +549,13 @@ async def test_real_extraction_activation_and_operational_predictions(pg):
         await ok(client, "POST", f"/modelos/{versions[module]}/activar")
     next_day = today + timedelta(days=1)
     upcoming = await permit(factory, next_day, time(19), time(20))
+    preview = await ok(client, "GET", f"/ocupacion?fecha={next_day}", headers=STUDENT)
+    assert preview["turnos"] and all(slot["fuente"] == "modelo_real" for slot in preview["turnos"])
+    assert not next(slot for slot in preview["turnos"] if slot["hora_inicio"] == "19:00:00")["disponible"]
+    async with factory() as db:
+        assert await db.scalar(select(func.count(Prediction.id))) == 0
     demand = await ok(client, "POST", f"/demanda?fecha={next_day}")
+    assert preview == demand
     assert demand["turnos"] and all(s["fuente"] == "modelo_real" for s in demand["turnos"])
     output = await ok(client, "POST", f"/riesgo/{upcoming}")
     assert output["disponible"] and 0 <= output["riesgo"] <= 1
