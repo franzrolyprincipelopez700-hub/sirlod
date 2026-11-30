@@ -31,7 +31,7 @@ export function CourtGrid({ label, courts, intervals, cell }: {
               Hora
             </th>
             {ordered.map((court) => (
-              <th key={court.id_l} scope="col" className="min-w-[88px] px-1 pt-1 pb-2 text-center align-bottom" title={court.disciplina}>
+              <th key={court.id_l} scope="col" className="min-w-[88px] px-1 pt-1 pb-2 text-center align-top" title={court.disciplina}>
                 <span className="block text-[11px] font-bold uppercase tracking-widest text-slate-600">Losa</span>
                 <span className="mt-1 inline-grid size-11 place-items-center rounded-md bg-[#1757b8] font-display text-[26px] leading-none font-bold text-white shadow-[inset_0_0_0_3px_#1757b8,inset_0_0_0_5px_rgb(255_255_255/0.75)]">
                   {court.numero_l || court.id_l}

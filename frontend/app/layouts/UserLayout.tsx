@@ -87,6 +87,7 @@ export default function UserLayout() {
       >
         <SidebarUser
           nombre={user.nombre}
+          rol={user.rol}
           notificacionesNoLeidas={notificacionesNoLeidas}
           onClose={closeSidebar}
           onToggleSidebar={toggleSidebar}
@@ -112,7 +113,7 @@ export default function UserLayout() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <span className="text-sm font-semibold text-[var(--text-primary)]">SIRLOD • Alumnos</span>
+            <span className="text-sm font-semibold text-[var(--text-primary)]">SIRLOD · Portal de reservas</span>
           </div>
 
           <NavLink

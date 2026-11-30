@@ -17,6 +17,7 @@ import {
 
 interface SidebarUserProps {
   nombre?: string;
+  rol?: string;
   notificacionesNoLeidas?: number;
   onClose?: () => void;
   onToggleSidebar?: () => void;
@@ -35,7 +36,8 @@ const navItems = [
 ];
 
 export function SidebarUser({
-  nombre = "Estudiante / Docente",
+  nombre = "Usuario",
+  rol = "Usuario",
   notificacionesNoLeidas = 0,
   onClose,
   onToggleSidebar,
@@ -149,7 +151,7 @@ export function SidebarUser({
           <span className="admin-avatar-sm" aria-hidden="true">{inicial}</span>
           <div className="admin-sidebar-profile-info">
             <span className="admin-sidebar-profile-name">{nombre}</span>
-            <span className="admin-sidebar-profile-role">Alumno / Usuario</span>
+            <span className="admin-sidebar-profile-role">{rol === "PersonalAdministrativo" ? "Personal administrativo" : rol}</span>
           </div>
           <FaChevronUp
             size={11}
