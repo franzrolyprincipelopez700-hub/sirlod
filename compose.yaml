@@ -14,7 +14,10 @@ services:
       retries: 12
       start_period: 10s
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_MAX_UPLOAD_MB: ${VITE_MAX_UPLOAD_MB:-}
     env_file:
       - path: ./frontend/.env
         required: false
