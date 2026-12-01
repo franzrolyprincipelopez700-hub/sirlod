@@ -120,7 +120,7 @@ async def own_permission_summary(db: AsyncSession, user_id: int) -> str:
     }
     items = []
     for state, count in states:
-        label = names.get(state, "sin estado")
+        label = names.get(state or "", "sin estado")
         items.append(f"{count} {label.removesuffix('s') if count == 1 else label}")
     return f"En tu cuenta figuran {', '.join(items)}. Para ver cada solicitud, entra a Mis Permisos."
 

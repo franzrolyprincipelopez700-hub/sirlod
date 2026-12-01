@@ -25,6 +25,33 @@ def test_management_and_other_profiles_require_authorization() -> None:
         assert client.get("/api/trabajadores/1", headers=member_headers).status_code == 403
 
 
+def test_permission_endpoints_return_validation_errors_for_invalid_input() -> None:
+    member, _ = create_tokens({"id": 1, "tipo": "usuario", "rol": "Alumno"})
+    admin, _ = create_tokens({"id": 1, "tipo": "trabajador", "rol": "Administrador"})
+
+    with TestClient(app) as client:
+        for path, token in (("/api/permisos/", member), ("/api/permisos/trabajador", admin)):
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            for body in (b"{", b"\xff"):
+                response = client.post(path, content=body, headers=headers)
+                assert response.status_code == 400
+                assert response.json()["code"] == "INVALID_JSON"
+
+        response = client.get("/api/permisos/?estado=Otro", headers={"Authorization": f"Bearer {admin}"})
+        assert response.status_code == 422
+
+
+def test_staff_without_administrator_role_cannot_access_user_notifications() -> None:
+    with TestClient(app) as client:
+        for role in ("Seguridad", "Personal Administrativo"):
+            token, _ = create_tokens({"id": 1, "tipo": "trabajador", "rol": role})
+            headers = {"Authorization": f"Bearer {token}"}
+            assert client.get("/api/notificaciones/usuario/1", headers=headers).status_code == 403
+            assert client.get("/api/notificaciones/usuario/1/no-leidas", headers=headers).status_code == 403
+            assert client.patch("/api/notificaciones/1/leido", headers=headers).status_code == 403
+            assert client.patch("/api/notificaciones/usuario/1/leidas", headers=headers).status_code == 403
+
+
 def test_openapi_contains_existing_route_prefixes() -> None:
     with TestClient(app) as client:
         document = client.get("/openapi.json").json()

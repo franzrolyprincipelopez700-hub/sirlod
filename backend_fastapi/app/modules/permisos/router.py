@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import ValidationError
@@ -17,6 +17,7 @@ router = APIRouter(prefix="/permisos", tags=["Permisos"])
 logger = logging.getLogger(__name__)
 Admin = Annotated[CurrentUser, Depends(require_roles("Administrador"))]
 Staff = Annotated[CurrentUser, Depends(require_roles("Administrador", "Seguridad"))]
+FiltroEstado = Literal["", "Pendiente", "Aceptado", "Aprobado", "Rechazado", "Cancelado"]
 
 
 def _raise_validation_error(exc: ValidationError) -> NoReturn:
@@ -30,6 +31,13 @@ def _raise_validation_error(exc: ValidationError) -> NoReturn:
     ]
     message = errors[0]["message"] if errors else "Datos inválidos para registrar el permiso"
     raise AppError(message, 422, "VALIDATION_ERROR", {"errors": errors}) from exc
+
+
+async def _read_json(request: Request) -> Any:
+    try:
+        return await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise AppError("El cuerpo de la solicitud no contiene JSON válido", 400, "INVALID_JSON") from exc
 
 
 async def _permission_payload(request: Request) -> tuple[PermisoIn, UploadFile | None]:
@@ -56,7 +64,7 @@ async def _permission_payload(request: Request) -> tuple[PermisoIn, UploadFile |
             _raise_validation_error(exc)
         return payload, document if isinstance(document, UploadFile) else None
     try:
-        return PermisoIn.model_validate(await request.json()), None
+        return PermisoIn.model_validate(await _read_json(request)), None
     except ValidationError as exc:
         _raise_validation_error(exc)
 
@@ -65,7 +73,7 @@ async def _worker_permission_payload(request: Request) -> tuple[PermisoTrabajado
     content_type = request.headers.get("content-type", "")
     if "multipart/form-data" not in content_type:
         try:
-            return PermisoTrabajadorIn.model_validate(await request.json()), None
+            return PermisoTrabajadorIn.model_validate(await _read_json(request)), None
         except ValidationError as exc:
             _raise_validation_error(exc)
     form = await request.form()
@@ -117,7 +125,11 @@ async def create(request: Request, db: DBSession, user: AuthenticatedUser) -> di
 
 
 @router.get("/")
-async def list_all(db: DBSession, _admin: Admin, estado: str | None = Query(default=None)) -> dict[str, Any]:
+async def list_all(
+    db: DBSession,
+    _admin: Admin,
+    estado: FiltroEstado | None = None,
+) -> dict[str, Any]:
     return {"success": True, "data": await service.list_permissions(db, estado)}
 
 

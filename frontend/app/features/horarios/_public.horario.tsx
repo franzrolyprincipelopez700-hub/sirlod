@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { Link, useLoaderData, useRevalidator, data, redirect } from "react-router";
+import { useState } from "react";
+import { Link, useLoaderData, useRevalidator, data, redirect, isRouteErrorResponse, useRouteError } from "react-router";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
 import Swal from "sweetalert2";
 import { requireAuth } from "~/services/auth.server";
@@ -56,21 +56,12 @@ interface Disciplina {
 interface Config {
   hora_min_apertura: string;
   hora_max_apertura: string;
-  restriccion_hoy: string;
-  max_horas_semana: number;
 }
 
 interface Seleccion {
   losaId: number;
   horario: string;
 }
-
-const DEFAULT_CONFIG: Config = {
-  hora_min_apertura: "06:00:00",
-  hora_max_apertura: "22:00:00",
-  restriccion_hoy: "08:00:00",
-  max_horas_semana: 4,
-};
 
 const MAX_PDF_MB = uploadLimitMb(10);
 const MAX_PDF_SIZE = MAX_PDF_MB * 1024 * 1024;
@@ -82,6 +73,19 @@ const esPdfValido = (archivo: File) =>
   archivo.size <= MAX_PDF_SIZE;
 
 const fechaCivil = (valor: string) => valor.slice(0, 10);
+
+function segundosDelDia(valor: unknown): number | null {
+  if (typeof valor !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(valor)) return null;
+  const [horas, minutos, segundos = 0] = valor.split(":").map(Number);
+  return horas * 3600 + minutos * 60 + segundos;
+}
+
+function disponibilidadNoConfirmada(request: Request) {
+  return data("No se pudo confirmar la disponibilidad de las losas. Intenta de nuevo.", {
+    status: 503,
+    headers: responseHeadersWithCookies(request),
+  });
+}
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await requireAuth(request);
@@ -98,24 +102,24 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const [losasData, disciplinasData, configData, ocupadosData, bloqueadosData] =
     await Promise.all([
-      api.get("/losas", request).catch(() => ({ data: [] })),
+      api.get("/losas", request),
       api
         .get("/disciplinas/activas", request)
         .catch(() => api.get("/disciplinas/", request).catch(() => ({ data: [] }))),
-      api.get("/configuracion", request).catch(() => null),
-      api
-        .get("/permisos/bloqueados-detalle", request)
-        .catch(() => ({ data: [], errorCarga: false })),
-      api.get("/dias-bloqueados/", request).catch(() => []),
-    ]);
+      api.get("/configuracion", request),
+      api.get("/permisos/bloqueados-detalle", request),
+      api.get("/dias-bloqueados/", request),
+    ]).catch((error: unknown) => {
+      if (error instanceof Response) throw error;
+      throw disponibilidadNoConfirmada(request);
+    });
 
-  const losasAll = (((losasData as Record<string, unknown>)?.data ||
-    losasData ||
-    []) as Losa[]);
-
-  const losas = Array.isArray(losasAll)
-    ? losasAll.filter((l) => !l.estado || l.estado === "Disponible")
-    : [];
+  const losasAll = (losasData as { data?: unknown } | null)?.data ?? losasData;
+  const ocupados = (ocupadosData as { data?: unknown } | null)?.data ?? ocupadosData;
+  if (!Array.isArray(losasAll) || !Array.isArray(ocupados) || !Array.isArray(bloqueadosData)) {
+    throw disponibilidadNoConfirmada(request);
+  }
+  const losas = (losasAll as Losa[]).filter((l) => !l.estado || l.estado === "Disponible");
 
   const disciplinasRaw = (((disciplinasData as Record<string, unknown>)?.data ||
     disciplinasData ||
@@ -125,16 +129,18 @@ export async function loader({ request }: LoaderFunctionArgs) {
     ? disciplinasRaw.filter((d) => !d.estado || d.estado === "Activo")
     : [];
 
-  const config = (((configData as Record<string, unknown> | null)?.data ||
-    configData ||
-    DEFAULT_CONFIG) as Config);
+  const config = ((configData as { data?: Config } | null)?.data ?? configData) as Config | null;
+  const apertura = segundosDelDia(config?.hora_min_apertura);
+  const cierre = segundosDelDia(config?.hora_max_apertura);
+  if (apertura === null || cierre === null || cierre <= apertura) throw disponibilidadNoConfirmada(request);
 
-  const ocupados = (((ocupadosData as Record<string, unknown>)?.data ||
-    ocupadosData ||
-    []) as Ocupado[]);
-  const bloqueados = Array.isArray(bloqueadosData)
-    ? (bloqueadosData as { fecha: string }[]).map((dia) => fechaCivil(dia.fecha))
-    : [];
+  const primerTurno = Math.ceil(apertura / 3600);
+  const finTurnos = Math.floor(cierre / 3600);
+  const horarios = Array.from({ length: Math.max(0, finTurnos - primerTurno) }, (_, indice) => {
+    const hora = primerTurno + indice;
+    return String(hora).padStart(2, "0") + ":00 - " + String(hora + 1).padStart(2, "0") + ":00";
+  });
+  const bloqueados = (bloqueadosData as { fecha: string }[]).map((dia) => fechaCivil(dia.fecha));
   const fechaHoy = campusDate.format(new Date());
   const consulta = new URL(request.url).searchParams.get("fecha") ?? "";
   const civil = new Date(consulta + "T12:00:00Z");
@@ -148,11 +154,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
       user,
       losas,
       disciplinas,
-      config,
+      horarios,
       fechaHoy,
       fechaInicial,
       bloqueados,
-      ocupados: Array.isArray(ocupados) ? ocupados : [],
+      ocupados: ocupados as Ocupado[],
     },
     { headers: responseHeadersWithCookies(request) }
   );
@@ -229,8 +235,24 @@ export async function action({ request }: ActionFunctionArgs) {
   return data({ ok: false, error: "Operación no válida" }, { status: 400 });
 }
 
+export function ErrorBoundary() {
+  const error = useRouteError();
+  const revalidator = useRevalidator();
+  if (!isRouteErrorResponse(error) || error.status !== 503) throw error;
+
+  return (
+    <div className="bg-white rounded-2xl p-5 md:p-6 border border-slate-200/80 shadow-xs max-w-7xl mx-auto space-y-3">
+      <h1 className="text-3xl font-bold text-slate-900">Horarios y Disponibilidad</h1>
+      <p role="alert" className="text-sm text-slate-600">{error.data}</p>
+      <Button type="button" loading={revalidator.state === "loading"} onClick={() => revalidator.revalidate()}>
+        Volver a consultar
+      </Button>
+    </div>
+  );
+}
+
 export default function HorarioPublic() {
-  const { losas, disciplinas, config, ocupados, fechaHoy, fechaInicial, bloqueados } = useLoaderData<typeof loader>();
+  const { losas, disciplinas, horarios, ocupados, fechaHoy, fechaInicial, bloqueados } = useLoaderData<typeof loader>();
   const { revalidate } = useRevalidator();
 
   const [tipoPermiso, setTipoPermiso] = useState<"Normal" | "Especial">(fechaInicial > fechaHoy ? "Especial" : "Normal");
@@ -266,33 +288,6 @@ export default function HorarioPublic() {
     }
     return "Disponible";
   };
-
-  const horarios = useMemo(() => {
-    const conf = config || DEFAULT_CONFIG;
-    let horaMin = Number(conf.hora_min_apertura?.split(":")[0]);
-    let horaMax = Number(conf.hora_max_apertura?.split(":")[0]);
-    if (conf.hora_min_apertura?.slice(3) !== "00:00" && conf.hora_min_apertura?.slice(3) !== "00") {
-      horaMin += 1;
-    }
-
-    if (
-      !Number.isInteger(horaMin) ||
-      !Number.isInteger(horaMax) ||
-      horaMin < 0 ||
-      horaMin > 23 ||
-      horaMax < 1 ||
-      horaMax > 24 ||
-      horaMax <= horaMin
-    ) {
-      horaMin = 6;
-      horaMax = 22;
-    }
-
-    return Array.from({ length: horaMax - horaMin }, (_, i) => {
-      const h = i + horaMin;
-      return `${String(h).padStart(2, "0")}:00 - ${String(h + 1).padStart(2, "0")}:00`;
-    });
-  }, [config]);
 
   const handleTipoPermisoChange = (tipo: "Normal" | "Especial") => {
     setTipoPermiso(tipo);
