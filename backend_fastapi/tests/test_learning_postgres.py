@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.clock import LIMA, campus_now, utc_now
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.exceptions import AppError
 from app.core.security import create_tokens, hash_password
 from app.main import app
 from app.modules.auth import login_throttle
@@ -508,6 +509,113 @@ def penalty(rule, hours=None):
         "motivo": "Motivo individual revisado",
         "verificacion": "Criterio verificado con el expediente",
     }
+
+
+async def test_rf05_automatic_restrictions_release_and_progression_use_authorized_rules(pg):
+    factory, client = pg
+    day = campus_now().date() - timedelta(days=6)
+    turns = [await permit(factory, day + timedelta(days=n), time(8), time(9)) for n in range(6)]
+    draft_preventive = await policy(client, measure="preventiva", hours=24)
+    first = await new_case(client, turns[0], (await register(client, turns[0]))["id"])
+    assert (await ok(client, "GET", "/mi-situacion", headers=STUDENT))["medidas"] == []
+    assert (await client.get(PREFIX + "/restricciones", headers=STUDENT)).status_code == 403
+    assert (await client.get(PREFIX + "/restricciones", headers=SECURITY)).status_code == 403
+
+    async def enable(rule):
+        await ok(client, "POST", f"/normas/{rule['id']}/revision", {
+            "vigente": True, "automatica": True, "fundamento": "Aprobación institucional de prueba",
+        })
+
+    await enable(draft_preventive)
+    initial = await policy(client)
+    repeated = await policy(client, measure="suspension", hours=6, prior=1)
+    await enable(initial)
+    await enable(repeated)
+    await review(client, first)
+    history = await ok(client, "GET", "/expedientes/1")
+    assert history["infracciones_validas"] == 1
+    assert history["medidas"][0]["tipo"] == "advertencia"
+
+    case = await new_case(client, turns[1], (await register(client, turns[1]))["id"])
+    queue = "/restricciones?codigo=10000001"
+    restricted = (await ok(client, "GET", queue))["registros"]
+    assert len(restricted) == 1
+    measure = restricted[0]["medida"]
+    assert measure["tipo"] == "preventiva"
+    duration = datetime.fromisoformat(measure["fin"]) - datetime.fromisoformat(measure["inicio"])
+    assert duration == timedelta(hours=24)
+    assert (await ok(client, "GET", "/restricciones?codigo=10000002"))["registros"] == []
+    with pytest.raises(AppError, match="restricción vigente"):
+        async with factory() as db:
+            await discipline.check_reservation_access(db, 1)
+
+    async with factory.begin() as db:
+        legacy = await db.get(Measure, measure["id"])
+        legacy.inicio = utc_now() - timedelta(hours=25)
+        legacy.fin = utc_now() + timedelta(hours=3)
+    assert (await ok(client, "GET", queue))["registros"] == []
+    async with factory() as db:
+        await discipline.check_reservation_access(db, 1)
+    await review(client, case, decision="descartar")
+    history = await ok(client, "GET", "/expedientes/1")
+    assert history["infracciones_validas"] == 1
+    assert next(m for m in history["medidas"] if m["id"] == measure["id"])["estado"] == "cumplida"
+
+    case = await new_case(client, turns[2], (await register(client, turns[2]))["id"])
+    pending = await ok(client, "GET", f"/incidentes/{case['id']}/contexto")
+    assert pending["efectos_confirmacion"]["ordinaria"]["norma_id"] == repeated["id"]
+    confirmed = await ok(client, "POST", f"/incidentes/{case['id']}/revision", {
+        "decision": "confirmar", "motivo": "El parte vigente acredita la inasistencia del estudiante.",
+    })
+    assert confirmed["estado"] == "confirmado"
+    current = (await ok(client, "GET", queue))["registros"]
+    assert [item["medida"]["tipo"] for item in current] == ["suspension"]
+    assert current[0]["medida"]["norma_id"] == repeated["id"]
+    sanction = current[0]["medida"]["id"]
+    appeal = await ok(client, "POST", f"/mi-situacion/{sanction}/descargos", {
+        "texto": "El acta ubicada después de la revisión acredita un error en la identidad.",
+    }, STUDENT)
+    queued = await ok(client, "GET", queue + "&estado=descargos")
+    assert queued["registros"][0]["descargo"]["id"] == appeal["id"]
+    await ok(client, "POST", f"/descargos/{appeal['id']}/revision", {
+        "texto": "Se corrigió el error después de cotejar el acta.", "accion": "anular",
+    })
+    assert (await ok(client, "GET", queue))["registros"] == []
+    history = await ok(client, "GET", "/expedientes/1")
+    assert history["infracciones_validas"] == 1
+    assert any(
+        decision["accion"] == "resolver_descargo" and decision["datos"]["resultado"] == "anular"
+        for decision in history["decisiones"]
+    )
+
+    before_review = await new_case(client, turns[3], (await register(client, turns[3]))["id"])
+    hold = (await ok(client, "GET", queue))["registros"][0]["medida"]
+    appeal = await ok(client, "POST", f"/mi-situacion/{hold['id']}/descargos", {
+        "texto": "Se solicita levantar la medida por la justificación revisada.",
+    }, STUDENT)
+    await ok(client, "POST", f"/descargos/{appeal['id']}/revision", {
+        "texto": "Justificación contrastada y levantamiento autorizado.", "accion": "levantar",
+    })
+    assert (await ok(client, "GET", queue))["registros"] == []
+    current_case = await ok(client, "GET", f"/incidentes/{before_review['id']}/contexto")
+    assert current_case["antecedentes_validos"] == 1
+    case = await new_case(client, turns[4], (await register(client, turns[4]))["id"])
+    await review(client, case, decision="descartar")
+    assert (await ok(client, "GET", queue))["registros"] == []
+    history = await ok(client, "GET", "/expedientes/1")
+    assert any(m["incidente_id"] == case["id"] and m["estado"] == "levantada" for m in history["medidas"])
+
+
+async def test_rf05_scheduled_scan_requires_the_platform_secret(pg, monkeypatch):
+    _, client = pg
+    path = PREFIX + "/anomalias/analisis-programado"
+    monkeypatch.setattr(settings, "cron_secret", "local-test-token-" + "9" * 32)
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get(path, headers=ADMIN)).status_code == 401
+    response = await client.get(path, headers={"Authorization": f"Bearer {settings.cron_secret}"})
+    assert response.status_code == 200
+    assert response.json()["disponible"] is False
+    assert response.json()["alertas"] == 0
 
 
 async def test_attendance_restriction_expiry_and_unjust_penalty_correction(pg):

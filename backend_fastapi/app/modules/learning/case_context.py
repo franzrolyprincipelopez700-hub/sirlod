@@ -76,6 +76,15 @@ async def context_for_case(db: AsyncSession, incident_id: int) -> dict[str, Any]
         else None
     )
     verification = await case_verification.latest(db, case.id) if case.asistencia_id is not None else None
+    absence = await absence_source(db, case)
+    effects = {}
+    if case.estado == "pendiente" and absence is not None and absence["vigencia"] == "vigente":
+        automatic = await discipline.automatic_policy_ids(db)
+        previous = earlier[0][4] if earlier else 0
+        for severity in ("ordinaria", "grave"):
+            rule = await discipline.applicable_rule(db, case, previous, preventive=False, severity=severity)
+            if rule is not None and rule.id in automatic:
+                effects[severity] = {"tipo": rule.medida, "horas": rule.maximo_horas, "norma_id": rule.id}
     return {
         "incidente_id": case.id,
         "verificacion": {
@@ -84,7 +93,8 @@ async def context_for_case(db: AsyncSession, incident_id: int) -> dict[str, Any]
             "referencia": verification.datos.get("referencia"),
             "creado": verification.creado,
         } if verification is not None else None,
-        "falta": await absence_source(db, case),
+        "falta": absence,
+        "efectos_confirmacion": effects,
         "alerta_origen": alert,
         "antecedentes_validos": earlier[0][4] if earlier else 0,
         "antecedentes": [

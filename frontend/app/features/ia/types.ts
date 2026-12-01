@@ -120,6 +120,7 @@ export interface Policy {
   aprobacion: string | null;
   aprobada: string | null;
   vigente: boolean;
+  automatica: boolean;
 }
 
 export type Module = "demanda" | "anomalias" | "inasistencia";
@@ -186,5 +187,6 @@ export interface DashboardSummary {
   por_solicitud?: Indicator[];
   casos?: { tipo: string; estado: string; cantidad: number }[];
   intentos?: number;
+  revision_alertas?: Indicator[];
   por_resultado?: Indicator[];
 }

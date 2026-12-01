@@ -70,7 +70,7 @@ export async function action({ request }: ActionFunctionArgs) {
       case "incidente-revision":
         if (!numeric) throw new Response("Incidente inválido", { status: 400 });
         result = await post(`/incidentes/${id}/revision`, {
-          decision: field("decision"), motivo: field("motivo"), evidencia: field("evidencia"),
+          decision: field("decision"), motivo: field("motivo"), evidencia: field("evidencia") || null,
           gravedad: field("gravedad") || "ordinaria",
         });
         break;
@@ -85,6 +85,7 @@ export async function action({ request }: ActionFunctionArgs) {
         if (!numeric) throw new Response("Norma inválida", { status: 400 });
         result = await post(`/normas/${id}/revision`, {
           vigente: field("vigente") === "true", fundamento: field("fundamento"),
+          automatica: field("automatica") === "on",
         });
         break;
       case "medida":

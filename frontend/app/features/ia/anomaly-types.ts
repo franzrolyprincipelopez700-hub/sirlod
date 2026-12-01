@@ -11,6 +11,7 @@ export interface PermissionBlock {
 export interface CaseContext {
   incidente_id: number;
   antecedentes_validos: number;
+  efectos_confirmacion: Partial<Record<"ordinaria" | "grave", { tipo: string; horas: number | null; norma_id: number }>>;
   verificacion: {
     accion: "solicitar_verificacion" | "verificar_inasistencia" | "inasistencia_no_acreditada";
     motivo: string;

@@ -7,6 +7,7 @@ Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, m
 Kind = Literal["Normal", "Especial"]
 Module = Literal["demanda", "anomalias", "inasistencia"]
 MAX_DB_INTEGER = 2_147_483_647
+MAX_PREVENTIVE_HOURS = 24
 
 
 class AbsenceIn(BaseModel):
@@ -38,7 +39,7 @@ class VerificationResponseIn(BaseModel):
 class ReviewIn(BaseModel):
     decision: Literal["confirmar", "descartar", "anular"]
     motivo: Reason
-    evidencia: Reason
+    evidencia: Reason | None = None
     gravedad: Literal["ordinaria", "grave"] = "ordinaria"
 
 
@@ -74,12 +75,18 @@ class PolicyIn(BaseModel):
             raise ValueError(
                 "La restricción preventiva requiere una inasistencia verificada pendiente de revisión"
             )
+        if (
+            self.medida == "preventiva" and self.maximo_horas is not None
+            and self.maximo_horas > MAX_PREVENTIVE_HOURS
+        ):
+            raise ValueError("La restricción preventiva puede durar hasta 24 horas")
         return self
 
 
 class PolicyReviewIn(BaseModel):
     vigente: bool
     fundamento: Reason
+    automatica: bool = False
 
 
 class MeasureIn(BaseModel):
@@ -96,3 +103,7 @@ class MeasureReviewIn(BaseModel):
 
 class ExplanationIn(BaseModel):
     texto: Reason
+
+
+class AppealResolutionIn(ExplanationIn):
+    accion: Literal["resolver", "levantar", "anular"] = "resolver"

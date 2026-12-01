@@ -136,4 +136,9 @@ async def answer(
     )
     db.add(event)
     await db.flush()
+    if verified:
+        await discipline.apply_automatic_rule(
+            db, case, actor_id, "Restricción preventiva por inasistencia verificada",
+            payload.evidencia, preventive=True,
+        )
     return event

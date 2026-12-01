@@ -63,6 +63,15 @@ function Overview({ data, policies }: { data: DashboardSummary; policies: Policy
         <Ring data={statuses} label="registros" />
       </Panel>
     </div>
+    {alerts > 0 && <Panel title="Resultados de la revisión del modelo"
+      subtitle="Compara las alertas con los hechos que pudo verificar Administración.">
+      <HorizontalBars label="Resultado de las alertas" data={[
+        ["acreditada", "Hecho acreditado"], ["descartada", "Descartada"],
+        ["anulada", "Confirmación anulada"], ["pendiente", "Pendiente de resolver"],
+      ].map(([key, title]) => ({
+        label: title, value: data.revision_alertas?.find(row => row.clave === key)?.valor ?? 0,
+      }))} />
+    </Panel>}
   </>;
 }
 
@@ -190,11 +199,18 @@ function Policies({ items }: { items: Policy[] }) {
         #{rule.id} · {label(rule.medida)} · {label(rule.tipo)} · {rule.minimo_previas} previas · {rule.vigente ? "Vigente" : rule.aprobada ? "Retirada" : "Pendiente de aprobación"}
       </summary>
       <p className="text-sm">{rule.fundamento} · {rule.criterio}{rule.aprobacion && ` · ${rule.aprobacion}`}</p>
+      {rule.automatica && <p className="text-sm font-semibold text-emerald-800">Aplicación automática autorizada</p>}
       {(rule.vigente || !rule.aprobada) && <Operation intent="norma-revision" id={rule.id}
         label={rule.vigente ? "Retirar regla" : "Activar regla aprobada"}
         confirm={rule.vigente ? "¿Retirar esta regla para decisiones nuevas?" : "¿Confirmas que existe un instrumento institucional de aprobación? "}>
         <input type="hidden" name="vigente" value={String(!rule.vigente)} />
         <Reason name="fundamento" label={rule.vigente ? "Motivo del retiro" : "Instrumento oficial de aprobación"} />
+        {!rule.vigente && rule.tipo === "inasistencia" && <label className="flex items-start gap-2 py-2 text-sm">
+          <input type="checkbox" name="automatica" className="mt-1" />
+          <span>{rule.medida === "preventiva"
+            ? "Autorizar restricción preventiva automática con evidencia vigente de Seguridad (máximo 24 horas)."
+            : "Autorizar que se aplique esta medida cuando el administrador confirme una inasistencia acreditada."}</span>
+        </label>}
       </Operation>}
     </details>)}
   </section>;
@@ -211,7 +227,10 @@ export default function AnomalyWorkspace() {
         : <WorkspaceError message={data.practiceError ?? "La evaluación no está disponible."} /> : <>
       {data.dashboard && <Overview data={data.dashboard} policies={data.normas} />}
       <section id="incidentes" className="space-y-3">
-        <h2 className="text-xl font-bold">Bandeja de revisión</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold">Bandeja de revisión</h2>
+          <Link to="/dashboard/restricciones" className="text-sm font-semibold underline">Restricciones y descargos</Link>
+        </div>
         <p className="text-sm text-slate-600">Abre la evidencia de un caso y registra la decisión en su expediente.</p>
         <div className={`${card} space-y-3`}>
           {data.model.activo && data.model.compatible ? <Operation<{ disponible: boolean; alertas: number; muestras?: number; mensaje?: string }>

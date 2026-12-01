@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "development_access_secret_change_me_32"
     jwt_refresh_secret: str = "development_refresh_secret_change_me_32"
     ml_artifact_secret: str | None = Field(default=None, min_length=32)
+    cron_secret: str | None = Field(default=None, min_length=32)
     access_token_ttl_minutes: int = Field(default=15, ge=1)
     refresh_token_ttl_days: int = Field(default=7, ge=1)
 

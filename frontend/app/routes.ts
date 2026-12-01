@@ -44,6 +44,7 @@ export default [
     route("dashboard/inteligencia", "features/ia/redirect-learning.ts"),
     route("dashboard/demanda", "features/ia/_admin.demanda.tsx"),
     route("dashboard/anomalias", "features/ia/_admin.anomalias.tsx"),
+    route("dashboard/restricciones", "features/ia/_admin.restricciones.tsx"),
     route("dashboard/asistencia", "features/ia/attendance.tsx", { id: "admin-asistencia" }),
     route("dashboard/reportes", "features/reportes/_admin.reportes.tsx"),
     route("dashboard/notificacion", "features/notificaciones/_admin.notificacion.tsx"),

@@ -1,3 +1,9 @@
 {
-  "framework": "container"
+  "framework": "container",
+  "crons": [
+    {
+      "path": "/api/aprendizaje/anomalias/analisis-programado",
+      "schedule": "20 10 * * *"
+    }
+  ]
 }

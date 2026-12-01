@@ -138,6 +138,7 @@ function ReviewText({ name, title, hint }: { name: string; title: string; hint: 
 export function CaseReview({ incident }: { incident: Case }) {
   const { data, load, state } = useFetcher<typeof loader>();
   const [choice, setChoice] = useState<DecisionKey | null>(null);
+  const [severity, setSeverity] = useState<"ordinaria" | "grave">("ordinaria");
   const uri = `${reviewEndpoint}?tipo=revision&id=${incident.id}`;
   useEffect(() => { void load(uri); }, [load, uri]);
   const context = data?.ok && data.kind === "revision" && data.context.incidente_id === incident.id
@@ -152,6 +153,7 @@ export function CaseReview({ incident }: { incident: Case }) {
       : ["confirmar", ...(canRequest ? ["solicitar_verificacion" as const] : []), "descartar"];
   const selected = choice && options.includes(choice) ? decisions[choice] : null;
   const requesting = choice === "solicitar_verificacion";
+  const effect = context?.efectos_confirmacion?.[severity];
 
   return <div className="rf5-review">
     {context ? <ContextDetails context={context} incident={incident} />
@@ -193,9 +195,16 @@ export function CaseReview({ incident }: { incident: Case }) {
         </div>
       </fieldset>
       {selected && <div className="rf5-review-fields">
-        {choice === "confirmar" && <Select name="gravedad" label="Gravedad de la infracción" options={severities} />}
+        {choice === "confirmar" && <>
+          <Select name="gravedad" label="Gravedad de la infracción" options={severities} value={severity}
+            onChange={event => setSeverity(event.target.value === "grave" ? "grave" : "ordinaria")} />
+          {effect && <p className="rf5-review-note">
+            Al confirmar se aplicará {label(effect.tipo).toLowerCase()}{effect.horas && ` de ${effect.horas} horas`}
+            { ` según la regla aprobada #${effect.norma_id}.` }
+          </p>}
+        </>}
         <ReviewText key={choice} name="motivo" title={requesting ? "Motivo de la solicitud" : "Motivo de la decisión"} hint={selected.motive} />
-        {!requesting && <ReviewText name="evidencia" title="Referencia o detalle de la evidencia"
+        {choice === "confirmar" && incident.asistencia_id == null && <ReviewText name="evidencia" title="Referencia o detalle de la evidencia"
           hint="Indica el acta, el registro, el permiso o la fuente consultada y qué comprobaste." />}
       </div>}
     </Operation>

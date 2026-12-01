@@ -2,8 +2,9 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.clock import LIMA, utc_now
 from app.core.exceptions import AppError
@@ -19,7 +20,14 @@ from app.modules.learning.models import (
     Measure,
     Policy,
 )
-from app.modules.learning.schemas import IncidentIn, MeasureIn, PolicyIn, ReviewIn
+from app.modules.learning.schemas import (
+    MAX_PREVENTIVE_HOURS,
+    AppealResolutionIn,
+    IncidentIn,
+    MeasureIn,
+    PolicyIn,
+    ReviewIn,
+)
 
 
 async def staff(db: AsyncSession, actor: CurrentUser, *, admin: bool = True) -> None:
@@ -39,6 +47,22 @@ async def lock_user(db: AsyncSession, user_id: int) -> User:
     return user
 
 
+def effective_end(measure: Measure) -> datetime | None:
+    if measure.tipo == "preventiva" and measure.fin is not None:
+        return min(measure.fin, measure.inicio + timedelta(hours=MAX_PREVENTIVE_HOURS))
+    return measure.fin
+
+
+def active_restriction(now: datetime) -> tuple[ColumnElement[bool], ...]:
+    return (
+        Measure.estado == "confirmada",
+        Measure.tipo.in_(("preventiva", "suspension")),
+        Measure.inicio <= now,
+        Measure.fin > now,
+        or_(Measure.tipo != "preventiva", Measure.inicio > now - timedelta(hours=MAX_PREVENTIVE_HOURS)),
+    )
+
+
 async def check_reservation_access(db: AsyncSession, user_id: int, *, lock: bool = False) -> None:
     user = await lock_user(db, user_id) if lock else await db.get(User, user_id)
     if user is None or user.estado != "Activo":
@@ -49,10 +73,7 @@ async def check_reservation_access(db: AsyncSession, user_id: int, *, lock: bool
         .join(Incident)
         .where(
             Incident.usuario_id == user_id,
-            Measure.estado == "confirmada",
-            Measure.tipo.in_(("preventiva", "suspension")),
-            Measure.inicio <= now,
-            Measure.fin > now,
+            *active_restriction(now),
         )
         .limit(1)
     )
@@ -69,9 +90,14 @@ def measure_status(measure: Measure, now: datetime) -> str:
         return measure.estado
     if measure.inicio > now:
         return "pendiente"
-    if measure.fin is not None and measure.fin <= now:
+    end = effective_end(measure)
+    if end is not None and end <= now:
         return "cumplida"
     return "confirmada"
+
+
+def measure_view(measure: Measure, now: datetime) -> dict[str, Any]:
+    return {**model_dict(measure), "estado": measure_status(measure, now), "fin": effective_end(measure)}
 
 
 async def history(db: AsyncSession, user_id: int, *, audit: bool = False) -> dict[str, Any]:
@@ -107,7 +133,7 @@ async def history(db: AsyncSession, user_id: int, *, audit: bool = False) -> dic
     return {
         "infracciones_validas": sum(i.estado == "confirmado" for i in incidents),
         "incidentes": [model_dict(i) for i in incidents] if audit else [],
-        "medidas": [{**model_dict(m), "estado": measure_status(m, now)} for m in measures],
+        "medidas": [measure_view(m, now) for m in measures],
         "descargos": [model_dict(a) for a in appeals],
         "decisiones": [model_dict(d) for d in decisions],
     }
@@ -220,6 +246,7 @@ async def create_case(db: AsyncSession, payload: IncidentIn, actor: int) -> Inci
 
 async def review_case(db: AsyncSession, case: Incident, payload: ReviewIn, actor: int) -> None:
     next_state = {"confirmar": "confirmado", "descartar": "descartado", "anular": "anulado"}[payload.decision]
+    evidence = payload.evidencia
     if payload.decision == "anular":
         if case.estado != "confirmado":
             raise AppError("Solo se puede anular una infracción confirmada", 409)
@@ -243,15 +270,19 @@ async def review_case(db: AsyncSession, case: Incident, payload: ReviewIn, actor
         if case.tipo == "anomalia":
             raise AppError("Registra un incidente separado con la evidencia objetiva de la infracción", 409)
         if case.asistencia_id is not None:
-            await evidence_is_current(db, case.asistencia_id, case.usuario_id)
+            attendance = await evidence_is_current(db, case.asistencia_id, case.usuario_id)
+            evidence = evidence or attendance.evidencia
+        if not evidence:
+            raise AppError("Indica qué evidencia objetiva respalda el hecho", 422)
         case.gravedad = payload.gravedad
-    if payload.decision == "descartar":
+    if payload.decision in ("confirmar", "descartar"):
+        now = utc_now()
         for measure in (
             await db.scalars(
                 select(Measure).where(
                     Measure.incidente_id == case.id,
                     Measure.tipo == "preventiva",
-                    Measure.estado == "confirmada",
+                    *active_restriction(now),
                 )
             )
         ).all():
@@ -272,9 +303,15 @@ async def review_case(db: AsyncSession, case: Incident, payload: ReviewIn, actor
             actor_id=actor,
             accion=payload.decision,
             motivo=payload.motivo,
-            datos={"evidencia": payload.evidencia, "gravedad": case.gravedad},
+            datos={
+                "evidencia": evidence, "gravedad": case.gravedad, "asistencia_id": case.asistencia_id,
+            },
         )
     )
+    if payload.decision == "confirmar":
+        await apply_automatic_rule(
+            db, case, actor, payload.motivo, evidence or payload.motivo, preventive=False,
+        )
 
 
 async def create_policy(db: AsyncSession, payload: PolicyIn, actor: int) -> Policy:
@@ -285,7 +322,9 @@ async def create_policy(db: AsyncSession, payload: PolicyIn, actor: int) -> Poli
     return rule
 
 
-async def approve_policy(db: AsyncSession, rule_id: int, enabled: bool, legal_ref: str, actor: int) -> None:
+async def approve_policy(
+    db: AsyncSession, rule_id: int, enabled: bool, legal_ref: str, actor: int, *, automatic: bool = False,
+) -> None:
     await db.execute(text("SELECT pg_advisory_xact_lock(670511)"))
     rule = await db.get(Policy, rule_id, with_for_update=True)
     if rule is None:
@@ -293,6 +332,8 @@ async def approve_policy(db: AsyncSession, rule_id: int, enabled: bool, legal_re
     if rule.vigente == enabled or (enabled and rule.aprobada is not None):
         raise AppError("Crea una nueva versión para volver a habilitar una regla retirada", 409)
     if enabled:
+        if automatic and rule.tipo != "inasistencia":
+            raise AppError("La aplicación automática requiere un criterio verificable de inasistencia", 422)
         other = await db.scalar(
             select(Policy.id)
             .where(
@@ -317,11 +358,76 @@ async def approve_policy(db: AsyncSession, rule_id: int, enabled: bool, legal_re
             actor_id=actor,
             accion="aprobar_norma" if enabled else "retirar_norma",
             motivo=legal_ref,
+            datos={"automatica": enabled and automatic},
         )
     )
 
 
-async def impose(db: AsyncSession, case: Incident, payload: MeasureIn, actor: int) -> Measure:
+async def prior_infractions(db: AsyncSession, case: Incident) -> int:
+    return await db.scalar(
+        select(func.count()).select_from(Incident).where(
+            Incident.usuario_id == case.usuario_id,
+            Incident.estado == "confirmado",
+            (Incident.ocurrido < case.ocurrido)
+            | ((Incident.ocurrido == case.ocurrido) & (Incident.id < case.id)),
+        )
+    ) or 0
+
+
+async def applicable_rule(
+    db: AsyncSession, case: Incident, previous: int, *,
+    preventive: bool, severity: str | None = None,
+) -> Policy | None:
+    return await db.scalar(
+        select(Policy).where(
+            Policy.vigente.is_(True),
+            Policy.tipo == case.tipo,
+            Policy.gravedad == (severity or case.gravedad or "ordinaria"),
+            (Policy.medida == "preventiva") == preventive,
+            Policy.minimo_previas <= previous,
+        ).order_by(Policy.minimo_previas.desc()).limit(1)
+    )
+
+
+async def automatic_policy_ids(db: AsyncSession) -> set[int]:
+    return set(await db.scalars(
+        select(Policy.id).join(Decision, Decision.norma_id == Policy.id).where(
+            Policy.vigente.is_(True), Decision.accion == "aprobar_norma",
+            Decision.datos["automatica"].as_boolean().is_(True),
+        )
+    ))
+
+
+async def apply_automatic_rule(
+    db: AsyncSession, case: Incident, actor: int, motive: str, evidence: str, *, preventive: bool,
+) -> None:
+    if case.tipo != "inasistencia" or case.asistencia_id is None:
+        return
+    await db.execute(text("SELECT pg_advisory_xact_lock(670511)"))
+    previous = await prior_infractions(db, case)
+    rule = await applicable_rule(db, case, previous, preventive=preventive)
+    if rule is None or rule.id not in await automatic_policy_ids(db):
+        return
+    await db.refresh(rule, with_for_update=True)
+    if not rule.vigente:
+        return
+    prior = await db.scalar(select(Measure.id).where(
+        Measure.incidente_id == case.id, (Measure.tipo == "preventiva") == preventive,
+    ).limit(1))
+    if prior is not None:
+        return
+    hours = rule.maximo_horas
+    if preventive and hours is not None:
+        hours = min(hours, MAX_PREVENTIVE_HOURS)
+    await impose(
+        db, case, MeasureIn(norma_id=rule.id, horas=hours, motivo=motive, verificacion=evidence),
+        actor, automatic=True,
+    )
+
+
+async def impose(
+    db: AsyncSession, case: Incident, payload: MeasureIn, actor: int, *, automatic: bool = False,
+) -> Measure:
     rule = await db.get(Policy, payload.norma_id, with_for_update=True)
     if rule is None or not rule.vigente:
         raise AppError("Se necesita una regla institucional vigente y aprobada", 409)
@@ -335,29 +441,9 @@ async def impose(db: AsyncSession, case: Incident, payload: MeasureIn, actor: in
     if case.tipo == "otro" and preventive:
         raise AppError("La prevención exige un hecho verificable mediante un registro de asistencia", 409)
 
-    previous = (
-        await db.scalar(
-            select(func.count())
-            .select_from(Incident)
-            .where(
-                Incident.usuario_id == case.usuario_id,
-                Incident.estado == "confirmado",
-                (Incident.ocurrido < case.ocurrido)
-                | ((Incident.ocurrido == case.ocurrido) & (Incident.id < case.id)),
-            )
-        )
-        or 0
-    )
-    applicable_level = await db.scalar(
-        select(func.max(Policy.minimo_previas)).where(
-            Policy.vigente.is_(True),
-            Policy.tipo == rule.tipo,
-            Policy.gravedad == rule.gravedad,
-            (Policy.medida == "preventiva") == preventive,
-            Policy.minimo_previas <= previous,
-        )
-    )
-    if applicable_level != rule.minimo_previas:
+    previous = await prior_infractions(db, case)
+    applicable = await applicable_rule(db, case, previous, preventive=preventive)
+    if applicable is None or applicable.id != rule.id:
         raise AppError("La regla no corresponde al nivel de reincidencia válida", 409)
 
     prior = await db.scalar(
@@ -377,6 +463,8 @@ async def impose(db: AsyncSession, case: Incident, payload: MeasureIn, actor: in
     elif payload.horas is None or payload.horas > rule.maximo_horas:
         raise AppError("La duración excede la regla autorizada o falta indicar horas", 422)
 
+    if preventive and payload.horas is not None and payload.horas > MAX_PREVENTIVE_HOURS:
+        raise AppError("La restricción preventiva puede durar hasta 24 horas", 422)
     now = utc_now()
     try:
         end = now + timedelta(hours=payload.horas) if payload.horas else None
@@ -388,8 +476,7 @@ async def impose(db: AsyncSession, case: Incident, payload: MeasureIn, actor: in
                 select(Measure).where(
                     Measure.incidente_id == case.id,
                     Measure.tipo == "preventiva",
-                    Measure.estado == "confirmada",
-                    Measure.fin > now,
+                    *active_restriction(now),
                 )
             )
         ).all()
@@ -425,6 +512,7 @@ async def impose(db: AsyncSession, case: Incident, payload: MeasureIn, actor: in
             datos={
                 "medida_id": measure.id,
                 "norma_id": rule.id,
+                "automatica": automatic,
                 "previas_en_decision": previous,
                 "verificacion": payload.verificacion,
                 "criterio": rule.criterio,
@@ -487,7 +575,7 @@ async def submit_appeal(db: AsyncSession, owner: int, measure_id: int, message: 
     return appeal
 
 
-async def resolve_appeal(db: AsyncSession, appeal_id: int, message: str, actor: int) -> None:
+async def resolve_appeal(db: AsyncSession, appeal_id: int, payload: AppealResolutionIn, actor: int) -> None:
     appeal = await db.get(Appeal, appeal_id)
     if appeal is None:
         raise AppError("Descargo no encontrado", 404)
@@ -497,7 +585,9 @@ async def resolve_appeal(db: AsyncSession, appeal_id: int, message: str, actor: 
         raise AppError("El descargo ya fue revisado", 409)
     measure = await db.get(Measure, appeal.medida_id)
     assert measure is not None
-    appeal.decision = message
+    if payload.accion != "resolver":
+        await review_measure(db, measure.id, payload.accion, payload.texto, actor)
+    appeal.decision = payload.texto
     appeal.revisor_id = actor
     appeal.revisado = utc_now()
     db.add(
@@ -505,7 +595,7 @@ async def resolve_appeal(db: AsyncSession, appeal_id: int, message: str, actor: 
             incidente_id=measure.incidente_id,
             actor_id=actor,
             accion="resolver_descargo",
-            motivo=message,
-            datos={"descargo_id": appeal.id},
+            motivo=payload.texto,
+            datos={"descargo_id": appeal.id, "resultado": payload.accion},
         )
     )

@@ -50,6 +50,7 @@ export default function Situation() {
           {!appeals.some((appeal) => !appeal.decision) && <Operation intent="descargo" id={measure.id}
             label="Presentar descargo" message="Descargo enviado para revisión.">
             <Reason name="texto" label="Justificación o descargo" />
+            <p className="text-sm text-slate-600">Explica lo ocurrido e indica el número o referencia del documento de respaldo, si lo tienes.</p>
           </Operation>}
         </article>;
       })}

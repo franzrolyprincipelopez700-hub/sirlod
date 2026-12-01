@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.clock import LIMA, campus_now
 from app.core.config import settings
@@ -83,7 +84,23 @@ async def dashboard(db: AsyncSession, module: Module, day: date | None = None) -
                 Attempt.ocurrido < until.replace(tzinfo=LIMA).astimezone(UTC),
             )
         )
+        resulting_case = aliased(Incident)
+        outcome = case(
+            (resulting_case.estado == "confirmado", "acreditada"),
+            (resulting_case.estado == "anulado", "anulada"),
+            (or_(Incident.estado == "descartado", resulting_case.estado == "descartado"), "descartada"),
+            else_="pendiente",
+        )
+        feedback = (
+            await db.execute(
+                select(outcome, func.count()).select_from(Incident)
+                .outerjoin(resulting_case, resulting_case.alerta_id == Incident.id)
+                .where(Incident.tipo == "anomalia")
+                .group_by(outcome)
+            )
+        ).all()
         result.update(
+            revision_alertas=series(feedback),
             por_solicitud=series((state, count) for state, count in permits),
             intentos=attempts or 0,
             casos=[{"tipo": kind, "estado": state, "cantidad": count} for kind, state, count in incidents],

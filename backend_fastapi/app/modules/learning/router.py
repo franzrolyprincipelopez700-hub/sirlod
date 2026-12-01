@@ -1,11 +1,13 @@
 from datetime import date, timedelta
+from secrets import compare_digest
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy import func, select
 
 from app.core.clock import campus_now
+from app.core.config import settings
 from app.core.database import DBSession
 from app.core.exceptions import AppError
 from app.core.security import AuthenticatedUser, CurrentUser
@@ -15,9 +17,11 @@ from app.modules.learning import absences, case_verification, discipline, regist
 from app.modules.learning.case_context import context_for_case
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
+from app.modules.learning.restrictions import RestrictionFilter, list_restrictions
 from app.modules.learning.schemas import (
     AbsenceCorrectionIn,
     AbsenceIn,
+    AppealResolutionIn,
     ExplanationIn,
     IncidentIn,
     Kind,
@@ -196,6 +200,10 @@ async def security_incident(
     db: DBSession, actor: Security, detalle_id: int, payload: SecurityIncidentIn
 ) -> dict[str, Any]:
     result = await absences.record_incident(db, detalle_id, payload, actor.id)
+    await discipline.apply_automatic_rule(
+        db, result, actor.id, "Restricción preventiva por inasistencia documentada",
+        payload.evidencia, preventive=True,
+    )
     await db.commit()
     return model_dict(result)
 
@@ -210,6 +218,18 @@ async def risk_alerts(db: DBSession, _actor: Admin) -> dict[str, Any]:
 @router.post("/riesgo/{detalle_id}")
 async def risk_forecast(db: DBSession, _actor: Admin, detalle_id: int) -> dict[str, Any]:
     result = await service.risk(db, detalle_id)
+    await db.commit()
+    return result
+
+
+@router.get("/anomalias/analisis-programado", include_in_schema=False)
+async def scheduled_analysis(
+    db: DBSession, authorization: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    secret = settings.cron_secret
+    if not secret or not compare_digest((authorization or "").encode(), ("Bearer " + secret).encode()):
+        raise AppError("No autorizado", 401)
+    result = await service.scan_anomalies(db)
     await db.commit()
     return result
 
@@ -310,7 +330,8 @@ async def dossier(db: DBSession, _actor: Admin, usuario_id: int) -> dict[str, An
 @router.get("/normas")
 async def policies(db: DBSession, _actor: Admin) -> dict[str, Any]:
     rows = (await db.scalars(select(Policy).order_by(Policy.id.desc()))).all()
-    return {"normas": [model_dict(p) for p in rows]}
+    automatic = await discipline.automatic_policy_ids(db)
+    return {"normas": [{**model_dict(p), "automatica": p.id in automatic} for p in rows]}
 
 
 @router.post("/normas", status_code=201)
@@ -324,7 +345,9 @@ async def policy_create(db: DBSession, actor: Admin, payload: PolicyIn) -> dict[
 async def policy_review(
     db: DBSession, actor: Admin, norma_id: int, payload: PolicyReviewIn
 ) -> dict[str, Any]:
-    await discipline.approve_policy(db, norma_id, payload.vigente, payload.fundamento, actor.id)
+    await discipline.approve_policy(
+        db, norma_id, payload.vigente, payload.fundamento, actor.id, automatic=payload.automatica,
+    )
     await db.commit()
     return {"ok": True}
 
@@ -348,6 +371,16 @@ async def measure_review(
     return model_dict(measure)
 
 
+@router.get("/restricciones")
+async def restrictions(
+    db: DBSession, _actor: Admin,
+    codigo: Annotated[str, Query(max_length=15)] = "",
+    estado: RestrictionFilter = "todas",
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> dict[str, Any]:
+    return await list_restrictions(db, codigo.strip(), estado, offset)
+
+
 @router.get("/mi-situacion")
 async def my_situation(db: DBSession, actor: Member) -> dict[str, Any]:
     return await discipline.history(db, actor.id)
@@ -364,8 +397,8 @@ async def submit_appeal(
 
 @router.post("/descargos/{descargo_id}/revision")
 async def appeal_review(
-    db: DBSession, actor: Admin, descargo_id: int, payload: ExplanationIn
+    db: DBSession, actor: Admin, descargo_id: int, payload: AppealResolutionIn
 ) -> dict[str, Any]:
-    await discipline.resolve_appeal(db, descargo_id, payload.texto, actor.id)
+    await discipline.resolve_appeal(db, descargo_id, payload, actor.id)
     await db.commit()
     return {"ok": True}
