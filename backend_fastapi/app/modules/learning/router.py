@@ -11,7 +11,7 @@ from app.core.exceptions import AppError
 from app.core.security import AuthenticatedUser, CurrentUser
 from app.core.serialization import model_dict
 from app.models import User
-from app.modules.learning import absences, discipline, registry, service
+from app.modules.learning import absences, case_verification, discipline, registry, service
 from app.modules.learning.case_context import context_for_case
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
@@ -28,6 +28,8 @@ from app.modules.learning.schemas import (
     PolicyReviewIn,
     ReviewIn,
     SecurityIncidentIn,
+    VerificationRequestIn,
+    VerificationResponseIn,
 )
 
 
@@ -245,6 +247,33 @@ async def incident_list(
             {**model_dict(incident), "codigo": code} for incident, code in (await db.execute(query)).all()
         ]
     }
+
+
+@router.get("/incidentes/verificaciones")
+async def pending_verifications(
+    db: DBSession, _actor: Security,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    incidente: Annotated[int | None, Query(gt=0)] = None,
+) -> dict[str, Any]:
+    return await case_verification.queue(db, offset, incidente)
+
+
+@router.post("/incidentes/{incidente_id}/verificacion")
+async def request_verification(
+    db: DBSession, actor: Admin, incidente_id: int, payload: VerificationRequestIn,
+) -> dict[str, Any]:
+    event = await case_verification.request_review(db, incidente_id, payload.motivo, actor.id)
+    await db.commit()
+    return model_dict(event)
+
+
+@router.post("/incidentes/{incidente_id}/verificacion/respuesta")
+async def answer_verification(
+    db: DBSession, actor: Security, incidente_id: int, payload: VerificationResponseIn,
+) -> dict[str, Any]:
+    event = await case_verification.answer(db, incidente_id, payload, actor.id)
+    await db.commit()
+    return model_dict(event)
 
 
 @router.post("/incidentes", status_code=201)

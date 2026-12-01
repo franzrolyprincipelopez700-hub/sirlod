@@ -63,6 +63,10 @@ export async function action({ request }: ActionFunctionArgs) {
           referencia_hecho: field("referencia_hecho") || null,
         });
         break;
+      case "incidente-verificacion":
+        if (!numeric) throw new Response("Incidente inválido", { status: 400 });
+        result = await post(`/incidentes/${id}/verificacion`, { motivo: field("motivo") });
+        break;
       case "incidente-revision":
         if (!numeric) throw new Response("Incidente inválido", { status: 400 });
         result = await post(`/incidentes/${id}/revision`, {

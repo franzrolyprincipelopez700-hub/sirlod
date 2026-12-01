@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppError
 from app.models import DetallePermiso, Losa, Permiso, Trabajador
-from app.modules.learning import discipline
+from app.modules.learning import case_verification, discipline
 from app.modules.learning.models import SEEDED_ATTENDANCE_EVIDENCE, Attendance, Incident
 
 
@@ -49,6 +49,7 @@ async def absence_source(db: AsyncSession, case: Incident) -> dict[str, Any] | N
         "registro": absence.evidencia,
         "vigencia": state,
         "tiene_documento": permit.id_arch is not None,
+        "turno_concluido": case_verification.closed_turn(permit, detail),
     }
 
 
@@ -74,8 +75,15 @@ async def context_for_case(db: AsyncSession, incident_id: int) -> dict[str, Any]
         if source is not None and source.tipo == "anomalia" and source.usuario_id == case.usuario_id
         else None
     )
+    verification = await case_verification.latest(db, case.id) if case.asistencia_id is not None else None
     return {
         "incidente_id": case.id,
+        "verificacion": {
+            "accion": verification.accion,
+            "motivo": verification.motivo,
+            "referencia": verification.datos.get("referencia"),
+            "creado": verification.creado,
+        } if verification is not None else None,
         "falta": await absence_source(db, case),
         "alerta_origen": alert,
         "antecedentes_validos": earlier[0][4] if earlier else 0,

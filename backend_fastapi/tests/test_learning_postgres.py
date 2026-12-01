@@ -236,6 +236,101 @@ async def test_rf05_case_context_shows_verified_source_and_only_prior_valid_inci
     assert result["estado"] == "confirmado"
 
 
+async def test_rf05_security_verification_unblocks_the_same_case_only_after_documenting_the_absence(pg):
+    factory, client = pg
+    day = campus_now().date() - timedelta(days=1)
+    turn_id = await permit(factory, day, time(9), time(10))
+    original_evidence = f"Control de garita · {day:%d/%m/%Y} · turno {turn_id}"
+    async with factory.begin() as db:
+        original = Attendance(
+            detalle_id=turn_id, actor_id=2, resultado="inasistencia", evidencia=original_evidence,
+        )
+        db.add(original)
+        await db.flush()
+        original_id = original.id
+        cases = [
+            Incident(
+                usuario_id=1, tipo="inasistencia", estado="pendiente", referencia=f"historico-rf05:{n}",
+                asistencia_id=original_id, ocurrido=datetime.combine(day, time(10), LIMA),
+                evidencia={"registro": original_evidence},
+            )
+            for n in range(2)
+        ]
+        db.add_all(cases)
+        await db.flush()
+        incident_id, duplicate_id = (case.id for case in cases)
+
+    base = f"/incidentes/{incident_id}"
+    request_body = {"motivo": "Cotejar el parte del turno con el registro de garita."}
+    review_body = {"decision": "confirmar", "motivo": "Revisé el acta", "evidencia": "Acta de garita 014"}
+    request_path = base + "/verificacion"
+    answer_path = request_path + "/respuesta"
+    queue_path = "/incidentes/verificaciones"
+    rejected = await client.post(PREFIX + base + "/revision", headers=ADMIN, json=review_body)
+    assert rejected.status_code == 409
+    assert (await client.post(PREFIX + request_path, headers=STUDENT, json=request_body)).status_code == 403
+    denied = await client.post(PREFIX + request_path, headers=SECURITY, json=request_body)
+    assert denied.status_code == 403
+    assert (await client.get(PREFIX + queue_path, headers=ADMIN)).status_code == 403
+    assert (await client.get(PREFIX + queue_path, headers=STUDENT)).status_code == 403
+    requested = await ok(client, "POST", request_path, request_body)
+    repeated = await ok(client, "POST", request_path, request_body)
+    assert repeated["id"] == requested["id"]
+    pending = await ok(client, "GET", queue_path + f"?incidente={incident_id}", headers=SECURITY)
+    assert [task["incidente_id"] for task in pending["solicitudes"]] == [incident_id]
+    assert pending["solicitudes"][0]["turno_id"] == turn_id
+    context = await ok(client, "GET", base + "/contexto")
+    assert context["verificacion"]["accion"] == "solicitar_verificacion"
+    assert context["falta"]["vigencia"] == "referencia_historica"
+
+    negative = {
+        "solicitud_id": requested["id"], "resultado": "no_acreditada",
+        "referencia": "Archivo del turno de garita", "evidencia": "La copia disponible no acredita la falta.",
+    }
+    assert (await client.post(PREFIX + answer_path, headers=ADMIN, json=negative)).status_code == 403
+    response = await ok(client, "POST", answer_path, negative, headers=SECURITY)
+    assert response["accion"] == "inasistencia_no_acreditada"
+    assert (await ok(client, "GET", queue_path, headers=SECURITY))["solicitudes"] == []
+    rejected = await client.post(PREFIX + base + "/revision", headers=ADMIN, json=review_body)
+    assert rejected.status_code == 409
+
+    retry = await ok(client, "POST", request_path, {"motivo": "Revisar el acta original localizada."})
+    positive = {
+        "solicitud_id": retry["id"], "resultado": "acreditada",
+        "referencia": "Acta de garita 014",
+        "evidencia": "El acta acredita la ausencia del titular durante el turno.",
+    }
+    expired = {**positive, "solicitud_id": requested["id"]}
+    assert (await client.post(PREFIX + answer_path, headers=SECURITY, json=expired)).status_code == 409
+    unverified = {**positive, "evidencia": original_evidence}
+    assert (await client.post(PREFIX + answer_path, headers=SECURITY, json=unverified)).status_code == 422
+    completed = await ok(client, "POST", answer_path, positive, headers=SECURITY)
+    assert completed["accion"] == "verificar_inasistencia"
+    assert completed["datos"]["asistencia_anterior"] == original_id
+    assert completed["datos"]["asistencia_id"] != original_id
+    assert (await client.post(PREFIX + answer_path, headers=SECURITY, json=positive)).status_code == 409
+    ready = await ok(client, "GET", base + "/contexto")
+    assert ready["falta"]["vigencia"] == "vigente"
+    assert ready["verificacion"]["referencia"] == positive["referencia"]
+    assert ready["falta"]["registro"] == positive["evidencia"]
+    async with factory() as db:
+        assert (await db.get(Attendance, original_id)).evidencia == original_evidence
+        assert (await db.get(Incident, incident_id)).estado == "pendiente"
+
+    duplicate_base = f"/incidentes/{duplicate_id}/verificacion"
+    duplicate = await ok(client, "POST", duplicate_base, request_body)
+    refused = await client.post(
+        PREFIX + duplicate_base + "/respuesta", headers=SECURITY,
+        json={**positive, "solicitud_id": duplicate["id"]},
+    )
+    assert refused.status_code == 409 and str(incident_id) in refused.json()["message"]
+
+    confirmed = await ok(client, "POST", base + "/revision", review_body)
+    assert confirmed["id"] == incident_id and confirmed["estado"] == "confirmado"
+    dossier = await ok(client, "GET", "/expedientes/1")
+    assert dossier["infracciones_validas"] == 1
+
+
 async def test_available_recommendations_auth_and_concurrent_booking(pg, monkeypatch):
     factory, client = pg
     today = campus_now().date()

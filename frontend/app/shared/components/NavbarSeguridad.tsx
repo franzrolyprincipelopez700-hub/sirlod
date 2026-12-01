@@ -3,6 +3,7 @@ import { Form, NavLink } from "react-router";
 import {
   FaFileAlt,
   FaCalendarCheck,
+  FaSearch,
   FaUser,
   FaUserCircle,
   FaSignOutAlt,
@@ -32,7 +33,7 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
           </NavLink>
 
           {/* Desktop Menu */}
-          <div className="hidden md:flex items-center gap-4">
+          <div className="hidden lg:flex items-center gap-4">
             <NavLink
               to="/seguridad/modulo"
               className={({ isActive }) =>
@@ -45,6 +46,9 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
             </NavLink>
             <NavLink to="/seguridad/asistencia" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">
               <FaCalendarCheck /> Registro de faltas
+            </NavLink>
+            <NavLink to="/seguridad/verificaciones" className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium hover:bg-white/10">
+              <FaSearch /> Verificación de faltas
             </NavLink>
 
             <NavLink
@@ -102,7 +106,7 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="md:hidden p-2 rounded-lg text-white hover:bg-white/10 transition-colors"
+            className="lg:hidden p-2 rounded-lg text-white hover:bg-white/10 transition-colors"
           >
             {menuOpen ? <FaTimes size={20} /> : <FaBars size={20} />}
           </button>
@@ -110,7 +114,7 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
 
         {/* Mobile menu dropdown */}
         {menuOpen && (
-          <div className="md:hidden pb-4 pt-2 border-t border-white/10 space-y-1 animate-fade-in">
+          <div className="lg:hidden pb-4 pt-2 border-t border-white/10 space-y-1 animate-fade-in">
             <NavLink
               to="/seguridad/modulo"
               onClick={() => setMenuOpen(false)}
@@ -125,6 +129,10 @@ export function NavbarSeguridad({ nombreUsuario }: NavbarSeguridadProps) {
             <NavLink to="/seguridad/asistencia" onClick={() => setMenuOpen(false)}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-white/10">
               <FaCalendarCheck /> Registro de faltas
+            </NavLink>
+            <NavLink to="/seguridad/verificaciones" onClick={() => setMenuOpen(false)}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-white/10">
+              <FaSearch /> Verificación de faltas
             </NavLink>
             <NavLink
               to="/seguridad/perfil"
