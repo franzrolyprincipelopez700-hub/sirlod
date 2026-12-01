@@ -23,14 +23,14 @@ jobs:
   compose:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      COMPOSE_FILE: compose.yaml:${{ runner.temp }}/sirlod-test.yaml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Preparar PostgreSQL de prueba
         run: |
+          export COMPOSE_FILE="compose.yaml:$RUNNER_TEMP/sirlod-test.yaml"
+          echo "COMPOSE_FILE=$COMPOSE_FILE" >> "$GITHUB_ENV"
           cat database/postgres/sistema_losa_schema.sql database/postgres/migrations/*.sql > "$RUNNER_TEMP/init.sql"
           cat >> "$RUNNER_TEMP/init.sql" <<'SQL'
           INSERT INTO disciplinas (nombre) VALUES ('Futsal');
