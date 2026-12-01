@@ -26,6 +26,24 @@ Para el padrón local usa `UNHEVAL_SOURCE=postgresql` y `UNHEVAL_POSTGRES_VIEW=s
 
 La operación de consolidación para instalaciones antiguas está en `postgres/maintenance/consolidar_sirlod.sql`. Debe ejecutarse después de verificar un respaldo restorable y en coordinación con el cambio de esquema en FastAPI. Para una instalación nueva con datos de referencia, el aprovisionamiento existente se ejecuta con `.\.venv\Scripts\python.exe -m scripts.seed_practice`.
 
+## Ejecutar SIRLOD con Docker
+
+El archivo `compose.yaml` inicia dos contenedores. El navegador entra al frontend en el puerto 5174 y React Router consulta FastAPI en la red interna de Compose. FastAPI usa la base PostgreSQL y Storage configurados para la instalación.
+
+1. Instala y abre Docker Desktop con el motor WSL 2 en Windows.
+2. Usa `backend_fastapi/.env.docker` para las variables privadas de FastAPI. Parte de la configuración que ya conecta con Supabase. Si el certificado TLS se configuró como una ruta en Windows, copia su PEM a `POSTGRES_TLS_CA_PEM` como valor multilínea entre comillas y retira `POSTGRES_TLS_CA_CERT` de esa copia. La variable `SIRLOD_API_ENV_FILE` permite elegir otro archivo compatible con el contenedor.
+3. Conserva el `SESSION_SECRET` en `frontend/.env`. Docker carga los archivos de entorno al iniciar los contenedores. Mantén los valores privados fuera de Git.
+
+Desde la raíz de SIRLOD, ejecuta:
+
+```powershell
+docker compose up --build
+```
+
+Abre [SIRLOD local](http://localhost:5174). Si el puerto está ocupado, detén el frontend anterior o define `$env:SIRLOD_WEB_PORT = "5176"` antes de arrancar. Usa `docker compose down` para detener los contenedores.
+
+El flujo **Verificar Docker Compose** compila ambas imágenes en GitHub Actions y prueba el inicio de sesión contra PostgreSQL temporal.
+
 ## Despliegue en Vercel
 
 En Vercel, el frontend SSR usa `frontend/` como **Root Directory**, con la compilación `pnpm run build`. Configura `API_SERVER_URL` con la URL HTTPS de FastAPI terminada en `/api` y `SESSION_SECRET` con una clave propia del entorno. El navegador usa `/api/servicio` para las operaciones directas y la sesión comparte el origen del frontend. [React Router en Vercel](https://vercel.com/docs/frameworks/frontend/react-router)

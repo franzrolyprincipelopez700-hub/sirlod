@@ -1,0 +1,103 @@
+name: Verificar Docker Compose
+
+on:
+  push:
+    paths:
+      - compose.yaml
+      - frontend/Dockerfile
+      - frontend/.dockerignore
+      - frontend/package.json
+      - frontend/pnpm-lock.yaml
+      - frontend/pnpm-workspace.yaml
+      - backend_fastapi/Dockerfile
+      - backend_fastapi/.dockerignore
+      - backend_fastapi/pyproject.toml
+      - database/postgres/**
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: compose.yaml:${{ runner.temp }}/sirlod-test.yaml
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Preparar PostgreSQL de prueba
+        run: |
+          cat database/postgres/sistema_losa_schema.sql database/postgres/migrations/*.sql > "$RUNNER_TEMP/init.sql"
+          cat >> "$RUNNER_TEMP/init.sql" <<'SQL'
+          INSERT INTO disciplinas (nombre) VALUES ('Futsal');
+          INSERT INTO losas (nombre, numero_l, ubicacion, id_d)
+          VALUES ('Losa de verificación', '01', 'Prueba Docker', 1);
+          SQL
+          cat > "$RUNNER_TEMP/sirlod-test.yaml" <<'YAML'
+          services:
+            api:
+              depends_on:
+                db:
+                  condition: service_healthy
+            db:
+              image: postgres:18-bookworm
+              environment:
+                POSTGRES_USER: sirlod_test
+                POSTGRES_PASSWORD: compose-test-only
+                POSTGRES_DB: sirlod_test
+              volumes:
+                - ${RUNNER_TEMP}/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+              healthcheck:
+                test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sirlod_test", "-d", "sirlod_test"]
+                interval: 3s
+                timeout: 3s
+                retries: 20
+          YAML
+          cat > backend_fastapi/.env.docker <<'ENV'
+          DATABASE_URL=postgresql+asyncpg://sirlod_test:compose-test-only@db:5432/sirlod_test
+          ENV
+          printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 32)" > frontend/.env
+          docker compose config --quiet
+      - name: Compilar y arrancar los contenedores
+        run: docker compose up --build --detach --wait --wait-timeout 120
+      - name: Comprobar SSR, FastAPI, sesión y PostgreSQL
+        run: |
+          docker compose exec -T web node --input-type=module - <<'JS'
+          import assert from "node:assert/strict";
+          const api = process.env.API_SERVER_URL;
+          const response = await fetch(api + "/losas/");
+          assert.equal(response.status, 200);
+          const courts = await response.json();
+          assert.equal(courts[0].nombre, "Losa de verificación");
+          JS
+          docker compose exec -T api python - <<'PY'
+          import asyncio
+          from app.core.database import session_factory
+          from app.core.security import hash_password
+          from app.models import User
+
+          async def seed():
+              async with session_factory.begin() as db:
+                  db.add(User(codigo="20260101", rol="Alumno", password=await hash_password("docker-test-only")))
+
+          asyncio.run(seed())
+          PY
+          base=http://localhost:5174
+          curl --fail --silent --show-error --retry 5 --retry-connrefused "$base/login" > "$RUNNER_TEMP/login.html"
+          grep -q 'Iniciar sesión' "$RUNNER_TEMP/login.html"
+          curl --fail --silent --show-error --cookie-jar "$RUNNER_TEMP/cookies" \
+            --output /dev/null --write-out '%{redirect_url}' \
+            --data-urlencode 'identifier=20260101' --data-urlencode 'password=docker-test-only' \
+            "$base/login" | grep -q '/inicio$'
+          curl --fail --silent --show-error --cookie "$RUNNER_TEMP/cookies" \
+            --output /dev/null --write-out '%{http_code}' "$base/inicio" | grep -q '^200$'
+      - name: Mostrar registros ante un error
+        if: failure()
+        run: docker compose logs --no-color --tail 80
+      - name: Detener los contenedores de prueba
+        if: always()
+        run: docker compose down --volumes

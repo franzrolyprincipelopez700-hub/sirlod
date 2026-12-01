@@ -1,0 +1,15 @@
+.env*
+.venv
+.git
+.vercel
+.pytest_cache
+.mypy_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+*.egg-info
+*.log
+*.key
+*.pem
+docs
+tests

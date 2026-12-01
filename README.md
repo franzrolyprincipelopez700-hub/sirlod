@@ -11,6 +11,8 @@ consulta la [guía de migración a Supabase](backend_fastapi/docs/migracion-supa
 
 La instalación en Supabase, el perfil de práctica y la preparación para hosting están documentados en [Base de datos y perfiles](database/README.md).
 
+Para arrancar el frontend y FastAPI con Docker Compose, sigue la sección [Ejecutar SIRLOD con Docker](database/README.md#ejecutar-sirlod-con-docker).
+
 | Servicio | Carpeta | Tecnología | Puerto |
 |---|---|---|---:|
 | Frontend SSR | `frontend/` | React 19 + React Router 8 + TypeScript | 5173 |

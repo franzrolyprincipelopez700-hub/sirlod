@@ -1,0 +1,28 @@
+services:
+  api:
+    build: ./backend_fastapi
+    env_file:
+      - path: ${SIRLOD_API_ENV_FILE:-./backend_fastapi/.env.docker}
+    environment:
+      PORT: "3000"
+      APP_ENV: development
+      FRONTEND_URL: http://localhost:${SIRLOD_WEB_PORT:-5174}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+  web:
+    build: ./frontend
+    env_file:
+      - path: ./frontend/.env
+        required: false
+    environment:
+      PORT: "3000"
+      API_SERVER_URL: http://api:3000/api
+    ports:
+      - "127.0.0.1:${SIRLOD_WEB_PORT:-5174}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
