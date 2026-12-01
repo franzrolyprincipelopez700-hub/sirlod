@@ -686,8 +686,7 @@ async def blocked_details(db: AsyncSession) -> list[dict[str, Any]]:
     return [dict(row) for row in (await db.execute(stmt)).mappings().all()]
 
 
-async def accepted_details(db: AsyncSession) -> list[dict[str, Any]]:
-    now = campus_now()
+async def accepted_details(db: AsyncSession, *, include_history: bool = False) -> list[dict[str, Any]]:
     stmt = (
         select(
             DetallePermiso.id_l,
@@ -704,13 +703,17 @@ async def accepted_details(db: AsyncSession) -> list[dict[str, Any]]:
         .join(Permiso, Permiso.id_p == DetallePermiso.id_p)
         .join(Losa, DetallePermiso.id_l == Losa.id_l)
         .outerjoin(Disciplina, Disciplina.id_d == Losa.id_d)
-        .where(
-            Permiso.estado == "Aceptado",
-            DetallePermiso.fecha == now.date(),
-            DetallePermiso.hora_fin > now.time(),
-        )
-        .order_by(Permiso.id_p.desc(), DetallePermiso.fecha, DetallePermiso.hora_inicio)
+        .where(Permiso.estado == "Aceptado")
     )
+    if include_history:
+        stmt = stmt.order_by(
+            DetallePermiso.fecha.desc(), DetallePermiso.hora_inicio.desc(), DetallePermiso.id_d.desc()
+        )
+    else:
+        now = campus_now()
+        stmt = stmt.where(DetallePermiso.fecha == now.date(), DetallePermiso.hora_fin > now.time()).order_by(
+            Permiso.id_p.desc(), DetallePermiso.fecha, DetallePermiso.hora_inicio
+        )
     return [dict(row) for row in (await db.execute(stmt)).mappings().all()]
 
 

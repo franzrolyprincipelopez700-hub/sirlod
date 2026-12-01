@@ -11,7 +11,7 @@ import { FaSearch, FaListAlt } from "react-icons/fa";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireRole(request, "trabajador", "Administrador");
-  const detalles = await api.get("/permisos/aceptado-detalle", request);
+  const detalles = await api.get("/permisos/aceptado-detalle?historial=true", request);
   return data({ detalles: (detalles as Record<string, unknown>).data || detalles || [] });
 }
 

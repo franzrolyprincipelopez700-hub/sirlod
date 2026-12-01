@@ -1,7 +1,10 @@
+from unittest.mock import AsyncMock
+
 from fastapi.testclient import TestClient
 
 from app.core.security import create_tokens
 from app.main import app
+from app.modules.permisos import service as permisos
 
 
 def test_health() -> None:
@@ -50,6 +53,23 @@ def test_staff_without_administrator_role_cannot_access_user_notifications() -> 
             assert client.get("/api/notificaciones/usuario/1/no-leidas", headers=headers).status_code == 403
             assert client.patch("/api/notificaciones/1/leido", headers=headers).status_code == 403
             assert client.patch("/api/notificaciones/usuario/1/leidas", headers=headers).status_code == 403
+
+
+def test_reservation_details_keep_daily_agenda_and_limit_history_to_administrators(monkeypatch) -> None:
+    admin, _ = create_tokens({"id": 1, "tipo": "trabajador", "rol": "Administrador"})
+    guard, _ = create_tokens({"id": 2, "tipo": "trabajador", "rol": "Seguridad"})
+    admin_headers = {"Authorization": f"Bearer {admin}"}
+    guard_headers = {"Authorization": f"Bearer {guard}"}
+    details = AsyncMock(return_value=[])
+    monkeypatch.setattr(permisos, "accepted_details", details)
+    endpoint = "/api/permisos/aceptado-detalle"
+    with TestClient(app) as client:
+        assert client.get(f"{endpoint}?historial=true", headers=guard_headers).status_code == 403
+        details.assert_not_awaited()
+        assert client.get(endpoint, headers=guard_headers).status_code == 200
+        assert details.await_args.kwargs == {"include_history": False}
+        assert client.get(f"{endpoint}?historial=true", headers=admin_headers).status_code == 200
+        assert details.await_args.kwargs == {"include_history": True}
 
 
 def test_openapi_contains_existing_route_prefixes() -> None:

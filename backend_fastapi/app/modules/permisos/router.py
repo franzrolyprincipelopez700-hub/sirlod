@@ -150,8 +150,10 @@ async def blocked_details(db: DBSession, _user: AuthenticatedUser) -> dict[str, 
 
 
 @router.get("/aceptado-detalle")
-async def accepted_details(db: DBSession, _staff: Staff) -> dict[str, Any]:
-    return {"success": True, "data": await service.accepted_details(db)}
+async def accepted_details(db: DBSession, staff: Staff, historial: bool = False) -> dict[str, Any]:
+    if historial and (staff.tipo != "trabajador" or staff.rol != "Administrador"):
+        raise AppError("Solo Administración puede consultar el historial de reservas", 403)
+    return {"success": True, "data": await service.accepted_details(db, include_history=historial)}
 
 
 @router.get("/aceptado")
