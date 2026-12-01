@@ -1,15 +1,16 @@
+import { useState } from "react";
 import { Form, Link, useLoaderData } from "react-router";
 import { Button, Input, Select } from "~/shared/components/ui";
 import { Empty, HorizontalBars, integer, Panel, Ring, total } from "./charts";
 import { AnomalyPractice, Tag } from "./practice";
+import { CaseOrigin, CaseReview, severities } from "./anomaly-review";
+import "./anomaly-review.css";
 import { card, label, localDate, Operation, Reason } from "./shared";
 import type { Case, DashboardSummary, History, Policy } from "./types";
 import { ModelDetails, Stat, Workspace, WorkspaceError } from "./workspace";
 
 export { action, loader } from "./panel.server";
 import type { loader } from "./panel.server";
-
-const severities = [{ value: "ordinaria", label: "Ordinaria" }, { value: "grave", label: "Grave" }];
 
 const evidenceNames: Record<string, string> = {
   registro: "Registro verificable", referencia: "Referencia documentada",
@@ -69,12 +70,7 @@ function CaseCard({ incident, policies }: { incident: Case; policies: Policy[] }
   const eligible = policies.filter((p) => p.vigente && p.tipo === incident.tipo &&
     p.gravedad === (incident.gravedad ?? "ordinaria") &&
     (incident.estado === "pendiente" ? p.medida === "preventiva" : incident.estado === "confirmado" && p.medida !== "preventiva"));
-  const reviewOptions = incident.estado === "confirmado"
-    ? [{ value: "anular", label: "Anular infracción" }]
-    : [
-        ...(incident.tipo === "anomalia" ? [] : [{ value: "confirmar", label: "Confirmar infracción" }]),
-        { value: "descartar", label: "Descartar" },
-      ];
+  const [reviewOpen, setReviewOpen] = useState(false);
   return <article className={`${card} space-y-3`}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-bold text-slate-900">{label(incident.tipo)} · #{incident.id}</h3>
@@ -87,21 +83,14 @@ function CaseCard({ incident, policies }: { incident: Case; policies: Policy[] }
         {incident.codigo ?? `Usuario #${incident.usuario_id}`}
       </Link>{incident.gravedad && ` · Gravedad ${label(incident.gravedad)}`}
     </p>
-    <Evidence value={incident.evidencia} />
+    <CaseOrigin incident={incident} />
     {incident.tipo === "anomalia" && incident.estado === "pendiente" && <Link className="text-sm underline"
       to={`?usuario=${incident.usuario_id}&alerta=${incident.id}#incidentes`}>Registrar incidente asociado con evidencia</Link>}
-    {["pendiente", "confirmado"].includes(incident.estado) && <details className="space-y-2">
+    {["pendiente", "confirmado"].includes(incident.estado) && <details className="space-y-2" onToggle={(event) => setReviewOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold">
         {incident.estado === "confirmado" ? "Corregir o anular decisión" : incident.tipo === "anomalia" ? "Revisar o descartar alerta" : "Confirmar o descartar incidente"}
       </summary>
-      <Operation intent="incidente-revision" id={incident.id} label="Registrar decisión"
-        confirm="¿Registrar esta decisión en el historial?">
-        <Select name="decision" label="Decisión" options={reviewOptions} />
-        {incident.tipo !== "anomalia" && incident.estado === "pendiente" &&
-          <Select name="gravedad" label="Gravedad al confirmar" options={severities} />}
-        <Reason />
-        <Reason name="evidencia" label="Verificación documentada" />
-      </Operation>
+      {reviewOpen && <CaseReview key={incident.estado} incident={incident} />}
     </details>}
     {eligible.length > 0 && <details className="space-y-2">
       <summary className="cursor-pointer text-sm font-medium">Aplicar medida autorizada</summary>

@@ -122,6 +122,28 @@ async def get_case(db: AsyncSession, incident_id: int) -> Incident:
     return case
 
 
+async def latest_verifiable_attendance_id(db: AsyncSession, detail_id: int) -> int | None:
+    latest: int | None = await db.scalar(
+        select(func.max(Attendance.id)).where(
+            Attendance.detalle_id == detail_id,
+            ~Attendance.evidencia.regexp_match(SEEDED_ATTENDANCE_EVIDENCE),
+        )
+    )
+    return latest
+
+
+def is_current_absence(
+    attendance: Attendance, permit: Permiso, detail: DetallePermiso, user_id: int, latest_id: int | None,
+) -> bool:
+    return (
+        permit.id_u == user_id
+        and permit.estado == "Aceptado"
+        and latest_id == attendance.id
+        and attendance.resultado == "inasistencia"
+        and datetime.combine(detail.fecha, detail.hora_fin, LIMA) <= utc_now()
+    )
+
+
 async def evidence_is_current(db: AsyncSession, attendance_id: int, user_id: int) -> Attendance:
     # Lock the parent permit used by attendance writes and cancellation, then re-read the last record.
     attendance = await db.get(Attendance, attendance_id)
@@ -135,20 +157,8 @@ async def evidence_is_current(db: AsyncSession, attendance_id: int, user_id: int
             .with_for_update(of=Permiso)
         )
     ).one_or_none()
-    latest = await db.scalar(
-        select(func.max(Attendance.id)).where(
-            Attendance.detalle_id == attendance.detalle_id,
-            ~Attendance.evidencia.regexp_match(SEEDED_ATTENDANCE_EVIDENCE),
-        )
-    )
-    if (
-        pair is None
-        or pair[0].id_u != user_id
-        or pair[0].estado != "Aceptado"
-        or latest != attendance.id
-        or attendance.resultado != "inasistencia"
-        or datetime.combine(pair[1].fecha, pair[1].hora_fin, LIMA) > utc_now()
-    ):
+    latest = await latest_verifiable_attendance_id(db, attendance.detalle_id)
+    if pair is None or not is_current_absence(attendance, *pair, user_id, latest):
         raise AppError("Se requiere una inasistencia vigente, verificable y del mismo usuario", 409)
     return attendance
 

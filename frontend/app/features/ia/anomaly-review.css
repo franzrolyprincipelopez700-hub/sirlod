@@ -1,0 +1,68 @@
+.rf5-surface { padding: .85rem; border: 1px solid #dce6f0; border-radius: .75rem; background: #fff; color: #253755; }
+.rf5-hint, .rf5-empty { color: #526279; font-size: .85rem; }
+.rf5-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
+.rf5-quiet { padding: .3rem .55rem; border-radius: .45rem; background: #eff3fa; color: #304666; cursor: pointer; }
+.rf5-pill { width: fit-content; padding: .2rem .45rem; border-radius: .45rem; background: #e8f6ef; color: #18644e; font-weight: 600; }
+.rf5-disclosure summary { color: #304666; font-weight: 600; font-size: .875rem; cursor: pointer; }
+.rf5-disclosure[open] > summary { margin-bottom: .6rem; }
+.rf5-error { padding: .8rem; border-radius: .7rem; color: #8a243d; background: #fff1f3; }
+.rf5-error button { margin-inline-start: .6rem; }
+.rf5-permit-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: 80vh; margin: auto; }
+.rf5-permit-dialog::backdrop { background: #17243785; }
+.rf5-blocks { display: grid; gap: .6rem; margin-top: .85rem; }
+.rf5-blocks li { display: grid; gap: .2rem; padding: .65rem .85rem; background: #f5f7fa; border-radius: .65rem; font-size: .9rem; }
+.rf5-blocks small { width: fit-content; }
+.rf5-reference { width: fit-content; text-align: left; color: #21558d; font-size: .8rem; font-weight: 600; text-decoration: underline; }
+
+.rf5-review-source {
+  display: grid; gap: .38rem; padding: .85rem 1rem; border: 1px solid #dce6f0;
+  border-inline-start: 3px solid #3176a5; border-radius: .75rem; background: #f3f7fb;
+  color: #253755; font-size: .88rem; overflow-wrap: anywhere;
+}
+.rf5-review-source[data-source="modelo"] { border-inline-start-color: #a9691c; background: #fff8ed; }
+.rf5-review-source-title { display: flex; align-items: center; gap: .5rem; font-weight: 700; }
+.rf5-review-source-title svg { flex: none; }
+.rf5-review-source blockquote, .rf5-review-quote {
+  margin-top: .15rem; padding-inline-start: .65rem; border-inline-start: 2px solid #a3bad0; color: #22354c;
+}
+.rf5-review-signals { display: grid; gap: .3rem; margin: .2rem 0; }
+.rf5-review-signals > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+.rf5-review-signals dt { font-weight: 600; }
+.rf5-review-signals dd { margin: 0; }
+.rf5-review-signals dd span { color: #5b4b34; }
+.rf5-review, .rf5-review-context { display: grid; gap: .75rem; }
+.rf5-review-context .rf5-surface { display: grid; gap: .32rem; font-size: .87rem; }
+.rf5-review-note { color: #814619; font-weight: 600; overflow-wrap: anywhere; }
+.rf5-review-links { display: flex; flex-wrap: wrap; gap: .35rem .9rem; }
+.rf5-review-history { margin: 0; padding-left: 1.15rem; list-style: disc; }
+.rf5-review fieldset { min-width: 0; }
+.rf5-review-legend { margin-bottom: .45rem; color: #21334b; font-size: .9rem; font-weight: 700; }
+.rf5-decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .6rem; }
+.rf5-choice {
+  --choice-accent: #255887; --choice-border: #b4cde9; --choice-fill: #edf5fd;
+  position: relative; min-width: 0;
+}
+.rf5-choice[data-color="positive"] { --choice-accent: #18644e; --choice-border: #a7d3c4; --choice-fill: #eff9f4; }
+.rf5-choice[data-color="negative"] { --choice-accent: #9a3152; --choice-border: #e4b6c5; --choice-fill: #fff2f5; }
+.rf5-choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.rf5-choice > span {
+  display: flex; align-items: flex-start; gap: .6rem; height: 100%; min-height: 3.9rem;
+  padding: .68rem .75rem; border: 1px solid var(--choice-border); border-radius: .72rem;
+  background: var(--choice-fill); color: var(--choice-accent); cursor: pointer;
+}
+.rf5-choice svg { flex: none; margin-top: .16rem; }
+.rf5-choice strong, .rf5-choice small { display: block; }
+.rf5-choice strong { font-size: .86rem; }
+.rf5-choice small { font-size: .73rem; }
+.rf5-choice input:checked + span { border-color: var(--choice-accent); box-shadow: inset 3px 0 var(--choice-accent); }
+.rf5-choice input:focus-visible + span, .rf5-review-field textarea:focus-visible {
+  outline: 2px solid #2379cf; outline-offset: 2px;
+}
+.rf5-choice input:disabled + span { cursor: not-allowed; opacity: .55; }
+.rf5-review-fields { display: grid; gap: .65rem; padding-top: .2rem; }
+.rf5-review-field { display: grid; gap: .25rem; color: #21334b; font-size: .875rem; }
+.rf5-review-field label { font-weight: 600; }
+.rf5-review-field textarea {
+  width: 100%; min-height: 4rem; resize: vertical; padding: .58rem .65rem;
+  border: 1px solid #c8d5e4; border-radius: .65rem; background: #fff;
+}

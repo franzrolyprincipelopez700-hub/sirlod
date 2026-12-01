@@ -32,7 +32,7 @@ export function Reason({ name = "motivo", label: fieldLabel = "Motivo documentad
   return <Input required minLength={8} maxLength={2000} name={name} label={fieldLabel} />;
 }
 
-export function Operation<T = unknown>({ intent, id, label: buttonLabel, confirm, children, view, message }: {
+export function Operation<T = unknown>({ intent, id, label: buttonLabel, confirm, children, view, message, disabled }: {
   intent: string;
   id?: string | number;
   label: string;
@@ -40,6 +40,7 @@ export function Operation<T = unknown>({ intent, id, label: buttonLabel, confirm
   children?: ReactNode;
   view?: (data: T) => ReactNode;
   message?: string;
+  disabled?: boolean;
 }) {
   const fetcher = useFetcher<{ ok: true; result: T } | { ok: false; error: string }>();
   return (
@@ -49,7 +50,7 @@ export function Operation<T = unknown>({ intent, id, label: buttonLabel, confirm
       <input type="hidden" name="intent" value={intent} />
       {id !== undefined && <input type="hidden" name="id" value={id} />}
       {children}
-      <Button type="submit" size="sm" loading={fetcher.state !== "idle"}>{buttonLabel}</Button>
+      <Button type="submit" size="sm" disabled={disabled} loading={fetcher.state !== "idle"}>{buttonLabel}</Button>
       {fetcher.data?.ok === false && <p className="text-sm text-red-600" role="alert">{fetcher.data.error}</p>}
       {fetcher.data?.ok && (view
         ? <div aria-live="polite">{view(fetcher.data.result)}</div>

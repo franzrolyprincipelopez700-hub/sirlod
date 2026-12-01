@@ -12,6 +12,7 @@ from app.core.security import AuthenticatedUser, CurrentUser
 from app.core.serialization import model_dict
 from app.models import User
 from app.modules.learning import absences, discipline, registry, service
+from app.modules.learning.case_context import context_for_case
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
 from app.modules.learning.schemas import (
@@ -253,6 +254,11 @@ async def incident_create(db: DBSession, actor: Admin, payload: IncidentIn) -> d
     result = await discipline.create_case(db, payload, actor.id)
     await db.commit()
     return model_dict(result)
+
+
+@router.get("/incidentes/{incidente_id}/contexto")
+async def incident_context(db: DBSession, _actor: Admin, incidente_id: int) -> dict[str, Any]:
+    return await context_for_case(db, incidente_id)
 
 
 @router.post("/incidentes/{incidente_id}/revision")

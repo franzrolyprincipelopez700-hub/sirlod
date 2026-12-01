@@ -176,6 +176,66 @@ async def permit(factory, day, begins, ends, status="Aceptado", user=1):
         )
 
 
+async def test_rf05_case_context_shows_verified_source_and_only_prior_valid_incidents(pg):
+    factory, client = pg
+    day = campus_now().date() - timedelta(days=1)
+    moment = datetime.combine(day, time(10), LIMA)
+    turn = await permit(factory, day, time(9), time(10))
+    evidence = {"evidencia": "Parte 014 de Seguridad: el titular no se presentó al turno."}
+    absence = await ok(client, "POST", f"/asistencias/{turn}", evidence, headers=SECURITY)
+    case = await ok(client, "POST", f"/asistencias/{turn}/incidentes", {
+        "falta_id": absence["id"], "referencia_hecho": "Parte 014 de Seguridad", **evidence,
+    }, headers=SECURITY)
+    async with factory.begin() as db:
+        for ref, owner, state, offset in [
+            ("previo", 1, "confirmado", -4), ("anulado", 1, "anulado", -3),
+            ("descartado", 1, "descartado", -2), ("ajeno", 2, "confirmado", -1),
+            ("posterior", 1, "confirmado", 1),
+        ]:
+            db.add(Incident(
+                usuario_id=owner, tipo="otro", estado=state, referencia=ref, evidencia={},
+                ocurrido=moment + timedelta(hours=offset),
+            ))
+        legacy = Attendance(
+            detalle_id=turn, actor_id=2, resultado="inasistencia",
+            evidencia=f"Control de garita · {day:%d/%m/%Y} · turno {turn}",
+        )
+        db.add(legacy)
+        await db.flush()
+        historical = Incident(
+            usuario_id=1, tipo="inasistencia", estado="pendiente", referencia="historico-test",
+            asistencia_id=legacy.id, ocurrido=moment, evidencia={"registro": legacy.evidencia},
+        )
+        db.add(historical)
+        await db.flush()
+        historical_id = historical.id
+
+    path = f"/incidentes/{case['id']}/contexto"
+    for denied in (STUDENT, SECURITY):
+        assert (await client.get(PREFIX + path, headers=denied)).status_code == 403
+    assert (await client.get(PREFIX + path)).status_code == 401
+    context = await ok(client, "GET", path)
+    assert context["antecedentes_validos"] == 1
+    assert len(context["antecedentes"]) == 1
+    assert context["antecedentes"][0]["tipo"] == "otro"
+    assert context["falta"]["vigencia"] == "vigente"
+    assert context["falta"]["turno_id"] == turn
+    assert context["falta"]["losa"] == "Losa uno"
+    assert context["falta"]["registro"] == evidence["evidencia"]
+
+    old = await ok(client, "GET", f"/incidentes/{historical_id}/contexto")
+    assert old["falta"]["vigencia"] == "referencia_historica"
+    denied_confirmation = await client.post(
+        PREFIX + f"/incidentes/{historical_id}/revision", headers=ADMIN,
+        json={
+            "decision": "confirmar", "motivo": "Cotejo del informe", "evidencia": "Parte de control revisado",
+        },
+    )
+    assert denied_confirmation.status_code == 409
+    result = await review(client, case)
+    assert result["estado"] == "confirmado"
+
+
 async def test_available_recommendations_auth_and_concurrent_booking(pg, monkeypatch):
     factory, client = pg
     today = campus_now().date()

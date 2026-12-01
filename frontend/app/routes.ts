@@ -9,6 +9,7 @@ export default [
   route("api/reservas", "features/permisos/reservas-resource.ts"),
   route("api/horarios-recomendados", "features/ia/recommendations-resource.ts"),
   route("api/reportes/pdf", "features/reportes/report-pdf-resource.ts"),
+  route("api/analisis-actividad", "features/ia/anomaly-resource.ts"),
   route("api/servicio/*", "features/api/browser-resource.ts"),
 
   // Public home (no auth required)
