@@ -165,9 +165,14 @@ function VersionDetails({ version, allowActivation }: { version: Version; allowA
 
 export function ModelDetails({ model, view }: { model: ModelGroup; view: WorkspaceView }) {
   const lab = view === "practica";
-  const versions = model.versiones.filter((version) => version.modo === (lab ? "demo" : "real"));
+  const history = model.activo?.evaluacion.fuente === "historial_configurado";
+  const versions = model.versiones.filter((version) =>
+    lab ? version.modo === "demo" && version.evaluacion.fuente !== "historial_configurado"
+      : version.modo === "real" || version.evaluacion.fuente === "historial_configurado"
+  );
   const current = lab ? versions[0] : model.activo ?? versions[0];
-  const status = model.activo && !lab ? (model.compatible ? "Activo" : "Requiere reentrenamiento")
+  const status = model.activo && !lab
+    ? (model.compatible ? (history ? "Activo · historial de reservas" : "Activo") : "Requiere reentrenamiento")
     : current ? label(current.estado) : "Sin modelo operativo activo";
   const others = versions.filter((version) => version.version !== current?.version);
   return <details className={card + " ml-panel space-y-4"} open={lab || undefined}>

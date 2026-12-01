@@ -18,7 +18,14 @@ from app.modules.learning.datasets import (
 from app.modules.learning.discipline import check_reservation_access
 from app.modules.learning.features import Features, calendar, hours, no_show_features, week_start
 from app.modules.learning.models import Incident, ModelVersion, Prediction
-from app.modules.learning.registry import active_model, model_artifact, scores
+from app.modules.learning.registry import (
+    ANOMALY_HISTORY,
+    active_model,
+    anomaly_operational_model,
+    example_history_model,
+    model_artifact,
+    scores,
+)
 from app.modules.learning.schemas import Kind, Module
 from app.modules.learning.training import newer_than_fit
 from app.modules.permisos import service as booking
@@ -30,8 +37,8 @@ async def save_scores(
     model: ModelVersion,
     items: list[tuple[str, float]],
 ) -> None:
-    if model.modo != "real" or not model.activo:
-        raise ValueError("Las predicciones operativas requieren un modelo real activo")
+    if not ((model.modo == "real" and model.activo) or example_history_model(model)):
+        raise ValueError("Las predicciones operativas requieren un modelo habilitado para el origen de datos")
     for offset in range(0, len(items), 1000):
         await db.execute(
             insert(Prediction)
@@ -291,9 +298,12 @@ async def risk_queue(db: AsyncSession) -> dict[str, Any]:
 async def scan_anomalies(db: AsyncSession) -> dict[str, Any]:
     if not await db.scalar(text("SELECT pg_try_advisory_xact_lock(670551)")):
         raise AppError("Ya hay un análisis en curso", 409)
-    model, estimator = await active_model(db, "anomalias")
+    model, estimator = await anomaly_operational_model(db)
     if model is None:
-        return {"disponible": False, "alertas": 0, "mensaje": "Se requiere un modelo real activo"}
+        return {
+            "disponible": False, "alertas": 0,
+            "mensaje": "Se requiere un modelo evaluado para el historial actual",
+        }
     since = week_start(campus_now().date()) - timedelta(weeks=3)
     samples = [
         row
@@ -340,6 +350,7 @@ async def demo_prediction(db: AsyncSession, module: Module) -> dict[str, Any]:
         .where(
             ModelVersion.modulo == module,
             ModelVersion.modo == "demo",
+            ModelVersion.evaluacion["fuente"].as_string().is_distinct_from(ANOMALY_HISTORY),
             ModelVersion.sha256.is_not(None),
         )
         .order_by(ModelVersion.creado.desc())

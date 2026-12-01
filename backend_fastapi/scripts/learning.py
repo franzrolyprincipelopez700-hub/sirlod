@@ -17,7 +17,7 @@ async def run(args: argparse.Namespace) -> None:
             if args.command == "train":
                 for module in MODULES:
                     if args.module in (module, "all"):
-                        model = await train(db, module, args.mode)
+                        model = await train(db, module, args.mode, history=args.history)
                         await db.commit()
                         print(json.dumps(jsonable_encoder(metadata(model)), ensure_ascii=True))
             elif args.command == "activate":
@@ -37,11 +37,15 @@ def main() -> None:
     training = commands.add_parser("train")
     training.add_argument("--mode", required=True, choices=("real", "demo"))
     training.add_argument("--module", default="all", choices=(*MODULES, "all"))
+    training.add_argument("--history", action="store_true", help="Usar el historial configurado para RF-05")
     activation = commands.add_parser("activate")
     activation.add_argument("version", type=UUID)
     commands.add_parser("scan-anomalies")
+    args = parser.parse_args()
+    if args.command == "train" and args.history and (args.module != "anomalias" or args.mode != "demo"):
+        parser.error("--history requiere --module anomalias y --mode demo")
     try:
-        asyncio.run(run(parser.parse_args()))
+        asyncio.run(run(args))
     except AppError as exc:
         parser.exit(1, f"{exc.message}\n")
 

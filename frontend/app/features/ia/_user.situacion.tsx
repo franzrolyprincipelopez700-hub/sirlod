@@ -35,6 +35,10 @@ export default function Situation() {
   return <div className="space-y-4">
     <h1 className="text-2xl font-bold">Mi situación</h1>
     {!data.ok ? <p role="alert">{data.error}</p> : <>
+      {data.result.medidas.some(measure => measure.estado === "confirmada" && measure.tipo !== "advertencia") &&
+        <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" role="status">
+          Tienes una restricción de reservas vigente. En esta pantalla puedes ver el motivo y presentar tu descargo.
+        </p>}
       <p className="text-sm">Infracciones válidas registradas: {data.result.infracciones_validas}</p>
       {data.result.medidas.length === 0 && <p className={card}>No tienes medidas registradas.</p>}
       {data.result.medidas.map((measure) => {

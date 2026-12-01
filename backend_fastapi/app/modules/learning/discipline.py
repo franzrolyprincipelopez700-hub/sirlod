@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.clock import LIMA, utc_now
+from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.security import CurrentUser
 from app.core.serialization import model_dict
@@ -189,6 +191,31 @@ async def evidence_is_current(db: AsyncSession, attendance_id: int, user_id: int
     return attendance
 
 
+async def historical_for_review(
+    db: AsyncSession, case: Incident, *, lock: bool = False,
+) -> Attendance | None:
+    if case.asistencia_id is None:
+        return None
+    attendance = await db.get(Attendance, case.asistencia_id)
+    if attendance is None or not re.fullmatch(SEEDED_ATTENDANCE_EVIDENCE, attendance.evidencia):
+        return None
+    statement = (
+        select(Permiso, DetallePermiso).join(DetallePermiso)
+        .where(DetallePermiso.id_d == attendance.detalle_id)
+    )
+    if lock:
+        statement = statement.with_for_update(of=Permiso)
+    row = (await db.execute(statement)).one_or_none()
+    if row is None:
+        return None
+    permit, detail = row
+    recorded = await latest_verifiable_attendance_id(db, detail.id_d)
+    current = is_current_absence(attendance, permit, detail, case.usuario_id, attendance.id)
+    if recorded is not None or not current:
+        return None
+    return attendance
+
+
 async def create_case(db: AsyncSession, payload: IncidentIn, actor: int) -> Incident:
     await lock_user(db, payload.usuario_id)
     alert = None
@@ -268,10 +295,17 @@ async def review_case(db: AsyncSession, case: Incident, payload: ReviewIn, actor
 
     if payload.decision == "confirmar":
         if case.tipo == "anomalia":
-            raise AppError("Registra un incidente separado con la evidencia objetiva de la infracción", 409)
+            raise AppError("Se requiere el incidente documentado asociado a la alerta", 409)
         if case.asistencia_id is not None:
-            attendance = await evidence_is_current(db, case.asistencia_id, case.usuario_id)
-            evidence = evidence or attendance.evidencia
+            historical = await historical_for_review(db, case, lock=True)
+            if historical is not None:
+                if not evidence and not settings.rf05_uses_example_history:
+                    raise AppError("Indica la fuente documental que confirma la inasistencia histórica", 422)
+                case.evidencia = {**case.evidencia, "revision_del_registro_historico": True}
+                evidence = evidence or historical.evidencia
+            else:
+                attendance = await evidence_is_current(db, case.asistencia_id, case.usuario_id)
+                evidence = evidence or attendance.evidencia
         if not evidence:
             raise AppError("Indica qué evidencia objetiva respalda el hecho", 422)
         case.gravedad = payload.gravedad
@@ -312,6 +346,19 @@ async def review_case(db: AsyncSession, case: Incident, payload: ReviewIn, actor
         await apply_automatic_rule(
             db, case, actor, payload.motivo, evidence or payload.motivo, preventive=False,
         )
+
+
+async def confirm_alert(db: AsyncSession, case: Incident, payload: ReviewIn, actor: int) -> Incident:
+    if not payload.evidencia:
+        raise AppError("Describe qué hecho comprobaste y qué registros lo respaldan", 422)
+    if not payload.hecho_verificado:
+        raise AppError("Confirma que verificaste el hecho contra una fuente distinta del puntaje", 409)
+    incident = await create_case(db, IncidentIn(
+        usuario_id=case.usuario_id, ocurrido=case.ocurrido, alerta_id=case.id,
+        referencia_hecho=f"Revisión de alerta #{case.id}", evidencia=payload.evidencia,
+    ), actor)
+    await review_case(db, incident, payload, actor)
+    return incident
 
 
 async def create_policy(db: AsyncSession, payload: PolicyIn, actor: int) -> Policy:
@@ -437,7 +484,13 @@ async def impose(
     if rule.gravedad != (case.gravedad or "ordinaria"):
         raise AppError("La regla no corresponde a la gravedad registrada", 409)
     if case.asistencia_id is not None:
-        await evidence_is_current(db, case.asistencia_id, case.usuario_id)
+        historical = (
+            await historical_for_review(db, case, lock=True)
+            if not preventive and case.evidencia.get("revision_del_registro_historico") is True
+            else None
+        )
+        if historical is None:
+            await evidence_is_current(db, case.asistencia_id, case.usuario_id)
     if case.tipo == "otro" and preventive:
         raise AppError("La prevención exige un hecho verificable mediante un registro de asistencia", 409)
 

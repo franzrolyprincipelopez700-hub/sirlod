@@ -93,11 +93,9 @@ function CaseCard({ incident, policies }: { incident: Case; policies: Policy[] }
       </Link>{incident.gravedad && ` · Gravedad ${label(incident.gravedad)}`}
     </p>
     <CaseOrigin incident={incident} />
-    {incident.tipo === "anomalia" && incident.estado === "pendiente" && <Link className="text-sm underline"
-      to={`?usuario=${incident.usuario_id}&alerta=${incident.id}#incidentes`}>Registrar incidente asociado con evidencia</Link>}
     {["pendiente", "confirmado"].includes(incident.estado) && <details className="space-y-2" onToggle={(event) => setReviewOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold">
-        {incident.estado === "confirmado" ? "Corregir o anular decisión" : incident.tipo === "anomalia" ? "Revisar o descartar alerta" : "Confirmar o descartar incidente"}
+        {incident.estado === "confirmado" ? "Corregir o anular decisión" : incident.tipo === "anomalia" ? "Confirmar o descartar alerta" : "Confirmar o descartar incidente"}
       </summary>
       {reviewOpen && <CaseReview key={incident.estado} incident={incident} />}
     </details>}

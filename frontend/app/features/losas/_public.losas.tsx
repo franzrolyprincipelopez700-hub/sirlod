@@ -1,3 +1,5 @@
+import { useNavigate } from "react-router";
+import { showReservationRestriction } from "~/features/ia/restriction-notice";
 import { useState, useEffect, useMemo } from "react";
 import { useLoaderData, useRevalidator } from "react-router";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
@@ -291,6 +293,7 @@ function LosaCard({ losa, onSolicitar }: { losa: LosaDetallada; onSolicitar: (lo
 }
 
 export default function LosasUser() {
+  const navigate = useNavigate();
   const { grupos, config, userId } = useLoaderData<typeof loader>();
   const revalidator = useRevalidator();
   const gruposTyped = (grupos as GrupoLosas[]) || [];
@@ -403,6 +406,10 @@ export default function LosasUser() {
       revalidator.revalidate();
     } catch (err) {
       const reservationError = err as Error & { code?: string };
+      if (reservationError.code === "RESERVATION_RESTRICTED") {
+        void showReservationRestriction(() => void navigate("/mi-situacion"));
+        return;
+      }
       setShowModal(false);
       void Swal.fire({
         toast: true,

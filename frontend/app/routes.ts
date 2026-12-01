@@ -56,7 +56,6 @@ export default [
     route("seguridad", "features/permisos/_seguridad.modulo.tsx", { id: "security-modulo-alias" }),
     route("seguridad/modulo", "features/permisos/_seguridad.modulo.tsx", { id: "security-modulo" }),
     route("seguridad/asistencia", "features/ia/security-absences.tsx", { id: "security-asistencia" }),
-    route("seguridad/verificaciones", "features/ia/security-verifications.tsx"),
     route("seguridad/perfil", "features/perfil/_seguridad.perfil.tsx"),
   ]),
 ] satisfies RouteConfig;

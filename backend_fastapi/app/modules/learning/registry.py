@@ -25,6 +25,7 @@ from app.modules.learning.training import fit
 logger = logging.getLogger(__name__)
 MODULES: tuple[Module, ...] = ("demanda", "anomalias", "inasistencia")
 DEMAND_FEATURE_SCHEMA = "3"
+ANOMALY_HISTORY = "historial_configurado"
 TRUSTED_TYPES = (
     "sklearn.calibration._CalibratedClassifier",
     "sklearn.calibration._SigmoidCalibration",
@@ -115,7 +116,33 @@ async def active_model(db: AsyncSession, module: Module) -> tuple[ModelVersion |
     return (model, estimator) if estimator is not None else (None, None)
 
 
-async def train(db: AsyncSession, module: Module, mode: str) -> ModelVersion:
+def example_history_model(model: ModelVersion) -> bool:
+    return (
+        settings.rf05_uses_example_history and model.modulo == "anomalias" and model.modo == "demo"
+        and model.estado == "evaluado" and model.evaluacion.get("fuente") == ANOMALY_HISTORY
+    )
+
+
+async def anomaly_operational_model(db: AsyncSession) -> tuple[ModelVersion | None, Any]:
+    if not settings.rf05_uses_example_history:
+        return await active_model(db, "anomalias")
+    candidates = (await db.scalars(
+        select(ModelVersion).where(
+            ModelVersion.modulo == "anomalias", ModelVersion.modo == "demo",
+            ModelVersion.estado == "evaluado",
+            ModelVersion.evaluacion["fuente"].as_string() == ANOMALY_HISTORY,
+        ).order_by(ModelVersion.creado.desc(), ModelVersion.version.desc()).limit(8)
+    )).all()
+    for candidate in candidates:
+        estimator = await model_artifact(db, candidate)
+        if estimator is not None:
+            return candidate, estimator
+    return None, None
+
+
+async def train(db: AsyncSession, module: Module, mode: str, *, history: bool = False) -> ModelVersion:
+    if history and (module != "anomalias" or mode != "demo" or not settings.rf05_uses_example_history):
+        raise AppError("El historial de ejemplo solo se entrena para RF-05 en su entorno de origen", 409)
     if settings.is_practice and mode == "real":
         raise AppError("El entrenamiento institucional requiere un historial de uso validado", 409)
     if mode not in {"real", "demo"}:
@@ -124,11 +151,11 @@ async def train(db: AsyncSession, module: Module, mode: str) -> ModelVersion:
     lock_id = 670520 + MODULES.index(module) * 2 + int(mode == "demo")
     if not await db.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": lock_id}):
         raise AppError("Ya hay un entrenamiento en curso para este modelo y modo", 409)
-    samples = demo_samples(module) if mode == "demo" else await real_samples(db, module)
+    samples = demo_samples(module) if mode == "demo" and not history else await real_samples(db, module)
     result = await asyncio.to_thread(fit, module, samples)
     artifact = None
     digest = None
-    if result.estimator is not None and (mode == "demo" or result.status == "evaluado"):
+    if result.estimator is not None and ((mode == "demo" and not history) or result.status == "evaluado"):
         artifact = await asyncio.to_thread(io.dumps, result.estimator)
         digest = sha256(artifact).hexdigest()
         await asyncio.to_thread(load_artifact, digest, artifact)
@@ -139,7 +166,7 @@ async def train(db: AsyncSession, module: Module, mode: str) -> ModelVersion:
         estado=result.status,
         algoritmo=result.algorithm,
         entorno=environment(DEMAND_FEATURE_SCHEMA if module == "demanda" else FEATURE_SCHEMA),
-        evaluacion=result.metrics,
+        evaluacion={**result.metrics, **({"fuente": ANOMALY_HISTORY} if history else {})},
         artefacto=artifact,
         sha256=digest,
         activo=False,

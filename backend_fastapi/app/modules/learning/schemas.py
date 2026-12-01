@@ -25,22 +25,12 @@ class SecurityIncidentIn(BaseModel):
     evidencia: Reason
 
 
-class VerificationRequestIn(BaseModel):
-    motivo: Reason
-
-
-class VerificationResponseIn(BaseModel):
-    solicitud_id: int = Field(gt=0)
-    resultado: Literal["acreditada", "no_acreditada"]
-    referencia: Reason
-    evidencia: Reason
-
-
 class ReviewIn(BaseModel):
     decision: Literal["confirmar", "descartar", "anular"]
     motivo: Reason
     evidencia: Reason | None = None
     gravedad: Literal["ordinaria", "grave"] = "ordinaria"
+    hecho_verificado: bool = False
 
 
 class IncidentIn(BaseModel):

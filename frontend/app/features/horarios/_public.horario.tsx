@@ -1,3 +1,5 @@
+import { useNavigate } from "react-router";
+import { showReservationRestriction } from "~/features/ia/restriction-notice";
 import { useState } from "react";
 import { Link, useLoaderData, useRevalidator, data, redirect, isRouteErrorResponse, useRouteError } from "react-router";
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "react-router";
@@ -252,6 +254,7 @@ export function ErrorBoundary() {
 }
 
 export default function HorarioPublic() {
+  const navigate = useNavigate();
   const { losas, disciplinas, horarios, ocupados, fechaHoy, fechaInicial, bloqueados } = useLoaderData<typeof loader>();
   const { revalidate } = useRevalidator();
 
@@ -372,6 +375,10 @@ export default function HorarioPublic() {
       await revalidate();
     } catch (err) {
       const reservationError = err as Error & { code?: string };
+      if (reservationError.code === "RESERVATION_RESTRICTED") {
+        void showReservationRestriction(() => void navigate("/mi-situacion"));
+        return;
+      }
       void Swal.fire({
         toast: true,
         position: "top-end",

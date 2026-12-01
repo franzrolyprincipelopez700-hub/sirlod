@@ -123,7 +123,7 @@ export default function Restrictions() {
   return <div className="space-y-4">
     <header className={card}>
       <h1 className="flex items-center gap-2 text-2xl font-bold"><FaShieldAlt aria-hidden="true" /> Restricciones y descargos</h1>
-      <p className="mt-1 text-sm text-slate-600">Consulta los bloqueos vigentes y revisa las justificaciones de los estudiantes.</p>
+      <p className="mt-1 text-sm text-slate-600">Consulta los bloqueos vigentes y los descargos enviados desde Mi situación.</p>
     </header>
     <Form method="get" className={card + " flex flex-wrap items-end gap-3"}>
       <Input label="Código del estudiante" name="codigo" maxLength={15} defaultValue={data.filters.codigo} />

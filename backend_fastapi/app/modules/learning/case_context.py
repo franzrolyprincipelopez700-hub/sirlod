@@ -4,9 +4,10 @@ from typing import Any
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import AppError
 from app.models import DetallePermiso, Losa, Permiso, Trabajador
-from app.modules.learning import case_verification, discipline
+from app.modules.learning import discipline
 from app.modules.learning.models import SEEDED_ATTENDANCE_EVIDENCE, Attendance, Incident
 
 
@@ -28,8 +29,10 @@ async def absence_source(db: AsyncSession, case: Incident) -> dict[str, Any] | N
         return None
 
     absence, detail, permit, court, worker = row
+    historical_review = False
     if re.fullmatch(SEEDED_ATTENDANCE_EVIDENCE, absence.evidencia):
         state = "referencia_historica"
+        historical_review = await discipline.historical_for_review(db, case) is not None
     else:
         latest_id = await discipline.latest_verifiable_attendance_id(db, detail.id_d)
         current = discipline.is_current_absence(absence, permit, detail, case.usuario_id, latest_id)
@@ -48,8 +51,9 @@ async def absence_source(db: AsyncSession, case: Incident) -> dict[str, Any] | N
         "rol_registrador": worker.rol,
         "registro": absence.evidencia,
         "vigencia": state,
+        "revision_directa": state == "vigente" or historical_review,
+        "requiere_fuente_adicional": historical_review and not settings.rf05_uses_example_history,
         "tiene_documento": permit.id_arch is not None,
-        "turno_concluido": case_verification.closed_turn(permit, detail),
     }
 
 
@@ -75,10 +79,9 @@ async def context_for_case(db: AsyncSession, incident_id: int) -> dict[str, Any]
         if source is not None and source.tipo == "anomalia" and source.usuario_id == case.usuario_id
         else None
     )
-    verification = await case_verification.latest(db, case.id) if case.asistencia_id is not None else None
     absence = await absence_source(db, case)
     effects = {}
-    if case.estado == "pendiente" and absence is not None and absence["vigencia"] == "vigente":
+    if case.estado == "pendiente" and absence is not None and absence["revision_directa"]:
         automatic = await discipline.automatic_policy_ids(db)
         previous = earlier[0][4] if earlier else 0
         for severity in ("ordinaria", "grave"):
@@ -87,12 +90,6 @@ async def context_for_case(db: AsyncSession, incident_id: int) -> dict[str, Any]
                 effects[severity] = {"tipo": rule.medida, "horas": rule.maximo_horas, "norma_id": rule.id}
     return {
         "incidente_id": case.id,
-        "verificacion": {
-            "accion": verification.accion,
-            "motivo": verification.motivo,
-            "referencia": verification.datos.get("referencia"),
-            "creado": verification.creado,
-        } if verification is not None else None,
         "falta": absence,
         "efectos_confirmacion": effects,
         "alerta_origen": alert,

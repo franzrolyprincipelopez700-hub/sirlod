@@ -83,7 +83,9 @@ function ContextDetails({ context, incident }: { context: CaseContext; incident:
         {falta.registro !== incident.evidencia.registro && <p className="rf5-review-quote">{falta.registro}</p>}
         {falta.vigencia === "vigente" ? <p className="rf5-pill">Registro vigente del turno</p> :
           <p className="rf5-review-note">{falta.vigencia === "referencia_historica"
-            ? "Este registro histórico necesita respaldo de Seguridad para poder confirmar la infracción."
+            ? (falta.revision_directa
+              ? "Revisa el registro y el permiso antes de decidir."
+              : "El registro histórico ya tiene un resultado posterior o el turno dejó de estar vigente.")
             : "El registro vinculado ya no respalda una inasistencia vigente. Comprueba el permiso antes de resolver."}</p>}
         <div className="rf5-review-links">
           <button type="button" className="rf5-reference" onClick={() => setPermit(falta.permiso_id)}>Ver permiso original</button>
@@ -116,9 +118,6 @@ const decisions = {
   descartar: { title: "Descartar", color: "negative", icon: FaTimesCircle,
     detail: "La evidencia no sustenta el caso.", confirmation: "¿Descartar este caso y guardar el motivo?",
     motive: "Explica qué revisaste y por qué la evidencia no sustenta el caso." },
-  solicitar_verificacion: { title: "Pedir verificación a Seguridad", color: "inspect", icon: FaSearch,
-    detail: "El expediente sigue pendiente.", confirmation: "¿Enviar el expediente a Seguridad para verificar la falta?",
-    motive: "Indica el acta, turno o hecho que Seguridad debe revisar." },
   anular: { title: "Anular infracción", color: "negative", icon: FaUndo,
     detail: "Corrige el antecedente y las medidas vinculadas.", confirmation: "¿Anular esta infracción y sus medidas vinculadas?",
     motive: "Explica el error detectado y el motivo de la corrección." },
@@ -143,16 +142,10 @@ export function CaseReview({ incident }: { incident: Case }) {
   useEffect(() => { void load(uri); }, [load, uri]);
   const context = data?.ok && data.kind === "revision" && data.context.incidente_id === incident.id
     ? data.context : null;
-  const missingEvidence = context != null && incident.asistencia_id != null && context.falta?.vigencia !== "vigente";
-  const verification = context?.verificacion;
-  const requestPending = verification?.accion === "solicitar_verificacion";
-  const canRequest = incident.estado === "pendiente" && missingEvidence && context?.falta?.turno_concluido && !requestPending;
-  const options: DecisionKey[] = incident.estado === "confirmado" ? ["anular"]
-    : incident.tipo === "anomalia"
-      ? ["descartar"]
-      : ["confirmar", ...(canRequest ? ["solicitar_verificacion" as const] : []), "descartar"];
+  const unavailableSource = context != null && incident.asistencia_id != null && context.falta?.revision_directa !== true;
+  const requiresSource = incident.asistencia_id == null || context?.falta?.requiere_fuente_adicional;
+  const options: DecisionKey[] = incident.estado === "confirmado" ? ["anular"] : ["confirmar", "descartar"];
   const selected = choice && options.includes(choice) ? decisions[choice] : null;
-  const requesting = choice === "solicitar_verificacion";
   const effect = context?.efectos_confirmacion?.[severity];
 
   return <div className="rf5-review">
@@ -160,23 +153,8 @@ export function CaseReview({ incident }: { incident: Case }) {
       : data?.ok === false && state === "idle" ? <p className="rf5-error" role="alert">{data.error}
         <button type="button" className="rf5-quiet" onClick={() => void load(uri)}>Volver a consultar</button></p>
       : <p className="rf5-hint" role="status">Consultando los registros y antecedentes…</p>}
-    {verification && <section className="rf5-surface space-y-1 text-sm">
-      <h4 className="font-semibold">{requestPending ? "Verificación solicitada a Seguridad"
-        : verification.accion === "verificar_inasistencia" ? "Inasistencia acreditada por Seguridad"
-          : "Seguridad no acreditó la inasistencia"}</h4>
-      <p className="rf5-hint">{localDate(verification.creado)}</p>
-      {verification.referencia && <p><strong>Fuente</strong> · {verification.referencia}</p>}
-      <p className="whitespace-pre-wrap break-words">{verification.motivo}</p>
-      {requestPending && incident.estado === "pendiente" && <>
-        <p className="rf5-hint">La solicitud está en la bandeja Verificación de faltas. El expediente sigue pendiente.</p>
-        <button type="button" className="rf5-quiet" disabled={state !== "idle"} onClick={() => void load(uri)}>
-          Actualizar verificación
-        </button>
-      </>}
-    </section>}
-    <Operation intent={requesting ? "incidente-verificacion" : "incidente-revision"} id={incident.id}
-      label={requesting && selected ? "Enviar solicitud" : "Registrar decisión"}
-      disabled={!context || !selected || (choice === "confirmar" && missingEvidence)} confirm={selected?.confirmation}>
+    <Operation intent="incidente-revision" id={incident.id} label="Registrar decisión"
+      disabled={!context || !selected || (choice === "confirmar" && unavailableSource)} confirm={selected?.confirmation}>
       <fieldset>
         <legend className="rf5-review-legend">Elige una decisión</legend>
         <div className="rf5-decisions">
@@ -185,10 +163,10 @@ export function CaseReview({ incident }: { incident: Case }) {
             const Icon = option.icon;
             return <label key={value} className="rf5-choice" data-color={option.color}>
               <input type="radio" name="decision" value={value} checked={choice === value}
-                disabled={value === "confirmar" && missingEvidence} onChange={() => setChoice(value)} required />
+                disabled={value === "confirmar" && unavailableSource} onChange={() => setChoice(value)} required />
               <span><Icon aria-hidden="true" /><span><strong>{option.title}</strong>
-                <small>{value === "confirmar" && missingEvidence
-                  ? "Disponible con evidencia vigente de Seguridad." : option.detail}</small>
+                <small>{value === "confirmar" && unavailableSource
+                  ? "El registro vinculado ya no respalda la falta." : option.detail}</small>
               </span></span>
             </label>;
           })}
@@ -198,13 +176,17 @@ export function CaseReview({ incident }: { incident: Case }) {
         {choice === "confirmar" && <>
           <Select name="gravedad" label="Gravedad de la infracción" options={severities} value={severity}
             onChange={event => setSeverity(event.target.value === "grave" ? "grave" : "ordinaria")} />
+          {incident.tipo === "anomalia" && <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="hecho_verificado" className="mt-1" required />
+            <span>Verifiqué el hecho en los registros que respaldan la decisión.</span>
+          </label>}
           {effect && <p className="rf5-review-note">
             Al confirmar se aplicará {label(effect.tipo).toLowerCase()}{effect.horas && ` de ${effect.horas} horas`}
             { ` según la regla aprobada #${effect.norma_id}.` }
           </p>}
         </>}
-        <ReviewText key={choice} name="motivo" title={requesting ? "Motivo de la solicitud" : "Motivo de la decisión"} hint={selected.motive} />
-        {choice === "confirmar" && incident.asistencia_id == null && <ReviewText name="evidencia" title="Referencia o detalle de la evidencia"
+        <ReviewText key={choice} name="motivo" title="Motivo de la decisión" hint={selected.motive} />
+        {choice === "confirmar" && requiresSource && <ReviewText name="evidencia" title="Referencia o detalle de la evidencia"
           hint="Indica el acta, el registro, el permiso o la fuente consultada y qué comprobaste." />}
       </div>}
     </Operation>

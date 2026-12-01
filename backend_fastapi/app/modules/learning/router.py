@@ -13,7 +13,7 @@ from app.core.exceptions import AppError
 from app.core.security import AuthenticatedUser, CurrentUser
 from app.core.serialization import model_dict
 from app.models import User
-from app.modules.learning import absences, case_verification, discipline, registry, service
+from app.modules.learning import absences, discipline, registry, service
 from app.modules.learning.case_context import context_for_case
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
@@ -32,8 +32,6 @@ from app.modules.learning.schemas import (
     PolicyReviewIn,
     ReviewIn,
     SecurityIncidentIn,
-    VerificationRequestIn,
-    VerificationResponseIn,
 )
 
 
@@ -86,6 +84,9 @@ async def models(db: DBSession, _actor: Admin) -> dict[str, Any]:
         active = await db.scalar(
             select(ModelVersion).where(ModelVersion.modulo == module, ModelVersion.activo.is_(True))
         )
+        history = None
+        if module == "anomalias" and settings.rf05_uses_example_history:
+            history, _ = await registry.anomaly_operational_model(db)
         stats = (
             await db.execute(
                 select(ModelVersion.version, func.count(Prediction.id))
@@ -94,11 +95,14 @@ async def models(db: DBSession, _actor: Admin) -> dict[str, Any]:
                 .group_by(ModelVersion.version)
             )
         ).all()
+        operational = history or active
         groups.append(
             {
                 "modulo": module,
-                "activo": registry.metadata(active) if active else None,
-                "compatible": await registry.model_artifact(db, active) is not None if active else None,
+                "activo": registry.metadata(operational) if operational else None,
+                "compatible": True if history else (
+                    await registry.model_artifact(db, active) is not None if active else None
+                ),
                 "versiones": [registry.metadata(row) for row in rows],
                 "predicciones_registradas": sum(total for _, total in stats),
             }
@@ -269,33 +273,6 @@ async def incident_list(
     }
 
 
-@router.get("/incidentes/verificaciones")
-async def pending_verifications(
-    db: DBSession, _actor: Security,
-    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
-    incidente: Annotated[int | None, Query(gt=0)] = None,
-) -> dict[str, Any]:
-    return await case_verification.queue(db, offset, incidente)
-
-
-@router.post("/incidentes/{incidente_id}/verificacion")
-async def request_verification(
-    db: DBSession, actor: Admin, incidente_id: int, payload: VerificationRequestIn,
-) -> dict[str, Any]:
-    event = await case_verification.request_review(db, incidente_id, payload.motivo, actor.id)
-    await db.commit()
-    return model_dict(event)
-
-
-@router.post("/incidentes/{incidente_id}/verificacion/respuesta")
-async def answer_verification(
-    db: DBSession, actor: Security, incidente_id: int, payload: VerificationResponseIn,
-) -> dict[str, Any]:
-    event = await case_verification.answer(db, incidente_id, payload, actor.id)
-    await db.commit()
-    return model_dict(event)
-
-
 @router.post("/incidentes", status_code=201)
 async def incident_create(db: DBSession, actor: Admin, payload: IncidentIn) -> dict[str, Any]:
     if payload.asistencia_id is not None:
@@ -315,7 +292,10 @@ async def incident_review(
     db: DBSession, actor: Admin, incidente_id: int, payload: ReviewIn
 ) -> dict[str, Any]:
     incident = await discipline.get_case(db, incidente_id)
-    await discipline.review_case(db, incident, payload, actor.id)
+    if incident.tipo == "anomalia" and payload.decision == "confirmar":
+        await discipline.confirm_alert(db, incident, payload, actor.id)
+    else:
+        await discipline.review_case(db, incident, payload, actor.id)
     await db.commit()
     return model_dict(incident)
 

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     postgres_db: str = "losa"
     postgres_schema: str = Field(default="public", pattern=r"^[a-z_][a-z0-9_]{0,62}$")
     sirlod_data_origin: Literal["institutional", "example"] = "institutional"
+    rf05_example_history: bool = False
     postgres_tls_verify: bool = False
     postgres_tls_ca_cert: Path | None = None
     postgres_tls_ca_pem: str | None = None
@@ -116,6 +117,10 @@ class Settings(BaseSettings):
     @property
     def is_practice(self) -> bool:
         return self.sirlod_data_origin == "example" or self.postgres_schema == "sirlod_practica"
+
+    @property
+    def rf05_uses_example_history(self) -> bool:
+        return self.is_practice or self.rf05_example_history
 
     @property
     def uses_postgres_roster(self) -> bool:

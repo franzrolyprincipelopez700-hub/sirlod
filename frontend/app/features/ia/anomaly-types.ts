@@ -12,12 +12,6 @@ export interface CaseContext {
   incidente_id: number;
   antecedentes_validos: number;
   efectos_confirmacion: Partial<Record<"ordinaria" | "grave", { tipo: string; horas: number | null; norma_id: number }>>;
-  verificacion: {
-    accion: "solicitar_verificacion" | "verificar_inasistencia" | "inasistencia_no_acreditada";
-    motivo: string;
-    referencia: string | null;
-    creado: string;
-  } | null;
   antecedentes: { id: number; tipo: string; ocurrido: string; gravedad: string | null }[];
   alerta_origen: {
     id: number;
@@ -39,6 +33,7 @@ export interface CaseContext {
     registro: string;
     vigencia: "vigente" | "referencia_historica" | "no_vigente";
     tiene_documento: boolean;
-    turno_concluido: boolean;
+    revision_directa: boolean;
+    requiere_fuente_adicional: boolean;
   } | null;
 }
