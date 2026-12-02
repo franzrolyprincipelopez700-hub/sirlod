@@ -18,6 +18,7 @@ from app.modules.learning.case_context import context_for_case
 from app.modules.learning.dashboard import dashboard
 from app.modules.learning.models import Incident, ModelVersion, Policy, Prediction
 from app.modules.learning.restrictions import RestrictionFilter, list_restrictions
+from app.modules.learning.scenario_evaluation import correction_example, evaluate_scenario
 from app.modules.learning.schemas import (
     AbsenceCorrectionIn,
     AbsenceIn,
@@ -243,6 +244,19 @@ async def anomaly_scan(db: DBSession, _actor: Admin) -> dict[str, Any]:
     result = await service.scan_anomalies(db)
     await db.commit()
     return result
+
+
+@router.get("/anomalias/escenario")
+async def anomaly_scenario(
+    db: DBSession, _actor: Admin, tipo: Literal["habitual", "acaparamiento"] = "habitual",
+    paso: Annotated[int, Query(ge=1, le=4)] = 4,
+) -> dict[str, Any]:
+    return await evaluate_scenario(db, tipo, paso)
+
+
+@router.get("/anomalias/escenario/correccion")
+async def anomaly_correction_example(_actor: Admin) -> dict[str, Any]:
+    return correction_example()
 
 
 @router.get("/incidentes")
