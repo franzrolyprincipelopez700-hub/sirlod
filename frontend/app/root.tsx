@@ -9,6 +9,7 @@ import {
 } from "react-router";
 import type { Route } from "./+types/root";
 import "./app.css";
+import "./typography.css";
 
 // Los tokens JWT viven en cookies httpOnly del backend. El refresh es
 // reactivo: api.server.ts detecta un access token ausente o expirado, renueva y reintenta.

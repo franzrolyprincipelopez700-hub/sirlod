@@ -97,9 +97,9 @@ export function Sidebar({ nombreUsuario, onToggleSidebar, sidebarOpen, toggleRef
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
-                  `relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-all ${
+                  `area-nav-link relative flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${
                     isActive
-                      ? "bg-blue-50 text-[#1B6EB6] font-bold shadow-xs before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-[#1B6EB6] before:rounded-r-full"
+                      ? "bg-blue-50 text-[#1B6EB6] shadow-xs before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-[#1B6EB6] before:rounded-r-full"
                       : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
                   }`
                 }

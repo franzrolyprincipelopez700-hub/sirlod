@@ -1,0 +1,78 @@
+/* Typography rules shared by administrator and user sidebars. */
+:root {
+  font-synthesis: none;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-display);
+}
+
+/* Sidebar identity and group headings use the institutional display face. */
+.admin-sidebar .admin-brand-text strong {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.admin-sidebar .admin-nav-heading {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* The admin label stays readable and secondary to the brand. */
+.admin-sidebar:not(.user-sidebar) .admin-brand-text > span {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Admin links use the same condensed navigation style as the user sidebar. */
+.admin-sidebar:not(.user-sidebar) .area-nav-link,
+.admin-sidebar.user-sidebar .user-nav-link {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.admin-sidebar:not(.user-sidebar) .area-nav-link[aria-current="page"],
+.admin-sidebar.user-sidebar .user-nav-link[aria-current="page"] {
+  font-weight: 600;
+}
+
+/* Numbers inherit Barlow Condensed from their navigation link. */
+.admin-sidebar .user-nav-link > span:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Profile details and administrative forms remain in the readable body face. */
+.admin-sidebar .admin-sidebar-profile-name {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.admin-sidebar .admin-sidebar-profile-role {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.admin-mobile-topbar > span {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+}
